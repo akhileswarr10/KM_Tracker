@@ -19,6 +19,32 @@ export interface TripClockDeps {
   now?: Date;
 }
 
+export interface ListTripsServiceInput {
+  vehicleId?: string | undefined;
+  driverId?: string | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+  status?: "ACTIVE" | "CLOSED" | undefined;
+  reviewStatus?: "NONE" | "PENDING" | "RESOLVED" | undefined;
+  page?: number | undefined;
+  pageSize?: number | undefined;
+  sort?: "startedAt_desc" | "startedAt_asc" | undefined;
+}
+
+export interface TripWithRelations extends Trip {
+  vehicle: {
+    id: string;
+    registrationNo: string;
+    name: string;
+    currentOdometer: number;
+  };
+  driver: {
+    id: string;
+    name: string;
+    loginId: string;
+  };
+}
+
 /**
  * CL-7: When any later reading for the vehicle is stored, every closed trip of that vehicle
  * with a null endKmUpperBound and startKm <= readingKm gets endKmUpperBound = readingKm.
@@ -314,4 +340,128 @@ export async function endTrip(
     },
     { maxWait: 20_000, timeout: 30_000 },
   );
+}
+
+const TRIP_RELATIONS_INCLUDE = {
+  vehicle: {
+    select: {
+      id: true,
+      registrationNo: true,
+      name: true,
+      currentOdometer: true,
+    },
+  },
+  driver: {
+    select: {
+      id: true,
+      name: true,
+      loginId: true,
+    },
+  },
+} as const;
+
+/**
+ * Get the caller's currently ACTIVE trip, or null if none exists.
+ */
+export async function getActiveTrip(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+): Promise<TripWithRelations | null> {
+  requireAuth(ctx.user);
+
+  return prisma.trip.findFirst({
+    where: {
+      driverId: ctx.user.id,
+      status: "ACTIVE",
+      voidedAt: null,
+    },
+    include: TRIP_RELATIONS_INCLUDE,
+  });
+}
+
+/**
+ * List trips with server-side pagination and filters.
+ * Drivers only see their own trips; admins see all.
+ */
+export async function listTrips(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  input: ListTripsServiceInput = {},
+): Promise<{
+  items: TripWithRelations[];
+  meta: { page: number; pageSize: number; total: number };
+}> {
+  requireAuth(ctx.user);
+
+  const page = input.page ?? 1;
+  const pageSize = input.pageSize ?? 20;
+  const sortOrder = input.sort === "startedAt_asc" ? "asc" : "desc";
+
+  const where: Prisma.TripWhereInput = {
+    voidedAt: null,
+  };
+
+  if (ctx.user.role === "DRIVER") {
+    where.driverId = ctx.user.id;
+  } else if (input.driverId !== undefined) {
+    where.driverId = input.driverId;
+  }
+
+  if (input.vehicleId !== undefined) {
+    where.vehicleId = input.vehicleId;
+  }
+  if (input.status !== undefined) {
+    where.status = input.status;
+  }
+  if (input.reviewStatus !== undefined) {
+    where.reviewStatus = input.reviewStatus;
+  }
+  if (input.from !== undefined || input.to !== undefined) {
+    where.startedAt = {
+      ...(input.from !== undefined ? { gte: new Date(input.from) } : {}),
+      ...(input.to !== undefined ? { lte: new Date(input.to) } : {}),
+    };
+  }
+
+  const [total, items] = await Promise.all([
+    prisma.trip.count({ where }),
+    prisma.trip.findMany({
+      where,
+      include: TRIP_RELATIONS_INCLUDE,
+      orderBy: { startedAt: sortOrder },
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+  ]);
+
+  return {
+    items,
+    meta: { page, pageSize, total },
+  };
+}
+
+/**
+ * Get a single trip by ID. Drivers can only view their own trips.
+ */
+export async function getTripById(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  tripId: string,
+): Promise<TripWithRelations> {
+  requireAuth(ctx.user);
+
+  const trip = await prisma.trip.findUnique({
+    where: { id: tripId },
+    include: TRIP_RELATIONS_INCLUDE,
+  });
+
+  if (!trip || trip.voidedAt !== null) {
+    throw new AppError("NOT_FOUND", "Trip not found");
+  }
+
+  if (ctx.user.role === "DRIVER" && trip.driverId !== ctx.user.id) {
+    throw new AppError("FORBIDDEN", "You do not have permission to view this trip");
+  }
+
+  return trip;
 }

@@ -33,9 +33,34 @@ export interface VehicleTripSeam {
 }
 
 export const defaultVehicleTripSeam: VehicleTripSeam = {
-  async getActiveTripSummaryMap() {
-    // Phase 3 will implement live active trip summaries; inUse stays false until then.
-    return new Map();
+  async getActiveTripSummaryMap(tx, vehicleIds) {
+    if (vehicleIds.length === 0) {
+      return new Map();
+    }
+    const activeTrips = await tx.trip.findMany({
+      where: {
+        vehicleId: { in: [...vehicleIds] },
+        status: "ACTIVE",
+        voidedAt: null,
+      },
+      include: {
+        driver: {
+          select: { id: true, name: true },
+        },
+      },
+    });
+
+    const map = new Map<string, ActiveTripSummary>();
+    for (const trip of activeTrips) {
+      map.set(trip.vehicleId, {
+        tripId: trip.id,
+        driverId: trip.driverId,
+        driverName: trip.driver.name,
+        startKm: trip.startKm,
+        startedAt: trip.startedAt,
+      });
+    }
+    return map;
   },
   async hasActiveTrip(tx, vehicleId) {
     const count = await tx.trip.count({
