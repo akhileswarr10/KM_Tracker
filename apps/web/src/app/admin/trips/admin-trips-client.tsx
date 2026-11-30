@@ -54,6 +54,7 @@ interface ReviewQueueItemDto {
   };
   boundSource: TimelineEvidenceDto | null;
   nearbyReadings: TimelineEvidenceDto[];
+  attachments?: Array<{ id: string; kind: string; mime: string }>;
   bulkEligible: boolean;
 }
 
@@ -449,6 +450,34 @@ export function AdminTripsClient() {
                   </ul>
                 )}
               </div>
+
+              {selectedTrip.attachments && selectedTrip.attachments.length > 0 && (
+                <div className="space-y-1.5 border-t border-rule pt-3">
+                  <h3 className="text-12 font-semibold uppercase tracking-wide text-slate">
+                    Odometer photos
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedTrip.attachments.map((att) => (
+                      <Button
+                        key={att.id}
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={async () => {
+                          const res = await fetch(`/api/v1/attachments/${att.id}/url`);
+                          if (!res.ok) return;
+                          const json = (await res.json()) as { data?: { url: string } };
+                          if (json.data?.url) {
+                            window.open(json.data.url, "_blank", "noopener,noreferrer");
+                          }
+                        }}
+                      >
+                        {att.kind === "ODOMETER_START" ? "Start photo" : "End photo"}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {actionError && (
                 <div

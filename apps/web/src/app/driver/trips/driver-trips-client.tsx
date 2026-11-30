@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { AvailableVehicleDto, TripDto } from "@vkm/validators";
+import { PhotoUploadField } from "@/components/attachments/photo-upload-field";
 import { DistanceRoll } from "@/components/odometer/distance-roll";
 import { OdometerInput } from "@/components/odometer/odometer-input";
 import { DriverShell } from "@/components/shells/driver-shell";
@@ -75,6 +76,7 @@ export function DriverTripsClient() {
 
   // Start / end form state
   const [odometerKm, setOdometerKm] = React.useState<number | null>(null);
+  const [odometerPhotoId, setOdometerPhotoId] = React.useState<string | null>(null);
   const [destination, setDestination] = React.useState("");
   const [handoverCondition, setHandoverCondition] = React.useState<
     "GOOD" | "MINOR_ISSUES" | "NEEDS_ATTENTION"
@@ -181,6 +183,7 @@ export function DriverTripsClient() {
         body: JSON.stringify({
           vehicleId: screen.vehicle.id,
           startKm: odometerKm,
+          ...(odometerPhotoId ? { odometerPhotoId } : {}),
           ...(destination.trim() ? { destination: destination.trim() } : {}),
           ...(screen.vehicle.openTrip
             ? {
@@ -216,6 +219,7 @@ export function DriverTripsClient() {
     setError(null);
     idempotencyKeyRef.current = generateIdempotencyKey();
     setOdometerKm(trip.startKm);
+    setOdometerPhotoId(null);
     setScreen({ kind: "end-confirm", trip });
   }
 
@@ -279,7 +283,10 @@ export function DriverTripsClient() {
           "Content-Type": "application/json",
           "Idempotency-Key": key,
         },
-        body: JSON.stringify({ endKm: odometerKm }),
+        body: JSON.stringify({
+          endKm: odometerKm,
+          ...(odometerPhotoId ? { odometerPhotoId } : {}),
+        }),
       });
 
       const json = (await response.json()) as {
@@ -505,6 +512,16 @@ export function DriverTripsClient() {
               />
             </Field>
 
+            <PhotoUploadField
+              id="start-odometer-photo"
+              label="Odometer photo"
+              kind="ODOMETER_START"
+              required={Boolean(screen.vehicle.requireOdometerPhoto)}
+              value={odometerPhotoId}
+              onChange={setOdometerPhotoId}
+              disabled={isSubmitting}
+            />
+
             {screen.vehicle.openTrip && (
               <div className="flex flex-col gap-4 border-t border-rule pt-4">
                 <Field id="handover-condition" label="Vehicle condition (optional)">
@@ -635,6 +652,15 @@ export function DriverTripsClient() {
               onChange={setOdometerKm}
               disabled={isSubmitting}
               autoFocus
+            />
+
+            <PhotoUploadField
+              id="end-odometer-photo"
+              label="Odometer photo"
+              kind="ODOMETER_END"
+              value={odometerPhotoId}
+              onChange={setOdometerPhotoId}
+              disabled={isSubmitting}
             />
           </section>
         )}

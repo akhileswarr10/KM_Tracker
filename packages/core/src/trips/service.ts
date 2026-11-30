@@ -9,6 +9,7 @@ import {
   type Trip,
 } from "@vkm/db";
 import { audit } from "../audit";
+import { linkPendingAttachmentInTx } from "../attachments";
 import { requireAdmin, requireAuth, type ServiceContext } from "../auth";
 import { getConfig } from "../config";
 import { AppError } from "../errors";
@@ -23,6 +24,7 @@ export interface StartTripInput {
   vehicleId: string;
   startKm: number;
   destination?: string | undefined;
+  odometerPhotoId?: string | undefined;
   confirmCloseOpenTripId?: string | undefined;
   handoverCondition?: HandoverCondition | undefined;
   handoverNotes?: string | undefined;
@@ -30,6 +32,7 @@ export interface StartTripInput {
 
 export interface EndTripInput {
   endKm: number;
+  odometerPhotoId?: string | undefined;
 }
 
 export interface TripClockDeps {
@@ -234,7 +237,15 @@ export async function startTrip(
       }
 
       // OD-2 / OD-3: startKm satisfies timeline at "now"
-      const timelineCheck = await assertVehicleReadingAllowed(tx, vehicle, {
+      // D3: enforce per-vehicle odometer photo requirement at end
+    if (vehicle.requireOdometerPhoto && !input.odometerPhotoId) {
+      throw new AppError(
+        "VALIDATION_FAILED",
+        "An odometer photo is required to end a trip on this vehicle",
+      );
+    }
+
+    const timelineCheck = await assertVehicleReadingAllowed(tx, vehicle, {
         readingKm: input.startKm,
         eventAt: startedAt,
         isNow: true,
@@ -260,6 +271,14 @@ export async function startTrip(
         });
       }
 
+      // D3: enforce per-vehicle odometer photo requirement at start
+      if (vehicle.requireOdometerPhoto && !input.odometerPhotoId) {
+        throw new AppError(
+          "VALIDATION_FAILED",
+          "An odometer photo is required to start a trip on this vehicle",
+        );
+      }
+
       // TR-1: create ACTIVE trip
       const trip = await tx.trip.create({
         data: {
@@ -273,6 +292,15 @@ export async function startTrip(
           destination: input.destination?.trim() || null,
         },
       });
+
+      if (input.odometerPhotoId) {
+        await linkPendingAttachmentInTx(
+          tx,
+          { id: ctx.user.id, role: ctx.user.role },
+          input.odometerPhotoId,
+          { parentType: "trip", parentId: trip.id },
+        );
+      }
 
       // OD-3: update vehicle.currentOdometer in the same transaction
       if (timelineCheck.nextCurrentOdometer !== vehicle.currentOdometer) {
@@ -420,6 +448,14 @@ export async function endTrip(
       );
     }
 
+    // D3: enforce per-vehicle odometer photo requirement at end
+    if (vehicle.requireOdometerPhoto && !input.odometerPhotoId) {
+      throw new AppError(
+        "VALIDATION_FAILED",
+        "An odometer photo is required to end a trip on this vehicle",
+      );
+    }
+
     const timelineCheck = await assertVehicleReadingAllowed(tx, vehicle, {
       readingKm: input.endKm,
       eventAt: endedAt,
@@ -473,6 +509,15 @@ export async function endTrip(
       },
     });
 
+    if (input.odometerPhotoId) {
+      await linkPendingAttachmentInTx(
+        tx,
+        { id: ctx.user.id, role: ctx.user.role },
+        input.odometerPhotoId,
+        { parentType: "trip", parentId: closed.id },
+      );
+    }
+
     // OD-3: update vehicle.currentOdometer in the same transaction
     if (timelineCheck.nextCurrentOdometer !== vehicle.currentOdometer) {
       await tx.vehicle.update({
@@ -513,6 +558,13 @@ const TRIP_RELATIONS_INCLUDE = {
       id: true,
       name: true,
       loginId: true,
+    },
+  },
+  attachments: {
+    select: {
+      id: true,
+      kind: true,
+      mime: true,
     },
   },
 } as const;

@@ -110,6 +110,7 @@ export function createStartTripHandler(prisma?: PrismaClient) {
         vehicleId: body.vehicleId,
         startKm: body.startKm,
         destination: body.destination,
+        odometerPhotoId: body.odometerPhotoId,
         confirmCloseOpenTripId: body.confirmCloseOpenTripId,
         handoverCondition: body.handoverCondition,
         handoverNotes: body.handoverNotes,
@@ -137,6 +138,7 @@ export function createEndTripHandler(prisma?: PrismaClient) {
       }
       const closed = await endTrip(db, toServiceCtx({ user, sessionId, requestId }), id, {
         endKm: body.endKm,
+        odometerPhotoId: body.odometerPhotoId,
       });
       return { data: closed };
     },

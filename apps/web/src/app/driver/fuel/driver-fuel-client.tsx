@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import type { AvailableVehicleDto, ExpenseDto, FuelRecordDto } from "@vkm/validators";
+import { PhotoUploadField } from "@/components/attachments/photo-upload-field";
 import { OdometerInput } from "@/components/odometer/odometer-input";
 import { DriverShell } from "@/components/shells/driver-shell";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,7 @@ export function DriverFuelClient() {
   const [expAmount, setExpAmount] = React.useState<string>("");
   const [expDate, setExpDate] = React.useState<string>(todayIstIso);
   const [expDescription, setExpDescription] = React.useState<string>("");
+  const [expReceiptPhotoId, setExpReceiptPhotoId] = React.useState<string | null>(null);
   const [savedExpense, setSavedExpense] = React.useState<ExpenseDto | null>(null);
 
   const [submitting, setSubmitting] = React.useState(false);
@@ -305,9 +307,21 @@ export function DriverFuelClient() {
         return;
       }
 
+      if (expReceiptPhotoId) {
+        await fetch(`/api/v1/attachments/${expReceiptPhotoId}/confirm`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            parentType: "expense",
+            parentId: json.data.id,
+          }),
+        });
+      }
+
       setSavedExpense(json.data);
       setExpAmount("");
       setExpDescription("");
+      setExpReceiptPhotoId(null);
     } catch {
       setError("Could not reach the server. Check your connection and try again.");
     } finally {
@@ -664,6 +678,16 @@ export function DriverFuelClient() {
                   disabled={submitting}
                 />
               </Field>
+
+              <PhotoUploadField
+                id="driver-expense-receipt"
+                label="Receipt photo (optional)"
+                kind="RECEIPT"
+                allowPdf
+                value={expReceiptPhotoId}
+                onChange={setExpReceiptPhotoId}
+                disabled={submitting}
+              />
             </section>
           </TabsContent>
         </Tabs>
