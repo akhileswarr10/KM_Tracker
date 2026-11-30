@@ -8,3 +8,4 @@ export * from "./vehicles";
 export * from "./users";
 export * from "./odometer";
 export * from "./trips";
+export * from "./expenses";
