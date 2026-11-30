@@ -1,0 +1,16 @@
+export {
+  createVehicle,
+  updateVehicle,
+  deactivateVehicle,
+  listVehicles,
+  getVehicle,
+  listAvailableVehicles,
+  defaultVehicleTripSeam,
+  type ActiveTripSummary,
+  type VehicleTripSeam,
+  type VehicleWithUse,
+  type VehicleDetail,
+  type CreateVehicleServiceInput,
+  type UpdateVehicleServiceInput,
+  type ListVehiclesServiceInput,
+} from "./service";

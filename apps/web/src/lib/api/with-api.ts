@@ -25,6 +25,7 @@ export interface ApiContext<TBody> {
   sessionId: string | null;
   authSource: AuthSource;
   body: TBody;
+  params: Record<string, string>;
 }
 
 export interface ApiHandlerResult<TData = unknown> {
@@ -101,8 +102,14 @@ export function withApi<TSchema extends z.ZodTypeAny | undefined = undefined>(
   handler: (
     ctx: ApiContext<TSchema extends z.ZodTypeAny ? z.output<TSchema> : undefined>,
   ) => Promise<ApiHandlerResult>,
-): (request: NextRequest) => Promise<NextResponse> {
-  return async (request: NextRequest): Promise<NextResponse> => {
+): (
+  request: NextRequest,
+  routeContext?: { params: Promise<Record<string, string>> },
+) => Promise<NextResponse> {
+  return async (
+    request: NextRequest,
+    routeContext?: { params: Promise<Record<string, string>> },
+  ): Promise<NextResponse> => {
     const incomingRequestId = request.headers.get("x-request-id")?.trim();
     const requestId =
       incomingRequestId && incomingRequestId.length <= 64 ? incomingRequestId : randomUUID();
@@ -200,6 +207,8 @@ export function withApi<TSchema extends z.ZodTypeAny | undefined = undefined>(
         }
       }
 
+      const params = routeContext?.params ? await routeContext.params : {};
+
       const result = await handler({
         request,
         requestId,
@@ -209,6 +218,7 @@ export function withApi<TSchema extends z.ZodTypeAny | undefined = undefined>(
         sessionId,
         authSource,
         body: parsedBody as TSchema extends z.ZodTypeAny ? z.output<TSchema> : undefined,
+        params,
       });
 
       const status = result.status ?? 200;

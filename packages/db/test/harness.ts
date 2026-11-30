@@ -87,6 +87,7 @@ export async function setupTestDb(): Promise<TestDbContext> {
         env: {
           ...process.env,
           DATABASE_URL: testUrl,
+          PRISMA_SCHEMA_DISABLE_ADVISORY_LOCK: "1",
         },
         shell: process.platform === "win32",
       },
