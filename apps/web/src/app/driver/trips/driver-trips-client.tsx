@@ -1,0 +1,516 @@
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import type { AvailableVehicleDto, TripDto } from "@vkm/validators";
+import { DistanceRoll } from "@/components/odometer/distance-roll";
+import { OdometerInput } from "@/components/odometer/odometer-input";
+import { DriverShell } from "@/components/shells/driver-shell";
+import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { StatusTag } from "@/components/ui/status-tag";
+import { mapTripApiError } from "./trip-error-copy";
+
+type ScreenState =
+  | { kind: "loading" }
+  | { kind: "picker" }
+  | { kind: "start-confirm"; vehicle: AvailableVehicleDto }
+  | { kind: "active"; trip: TripDto }
+  | { kind: "end-confirm"; trip: TripDto }
+  | { kind: "result"; trip: TripDto };
+
+const COPY = {
+  title: "Trips",
+  pickerHeading: "Select a vehicle",
+  emptyVehicles: "No active vehicles are available right now.",
+  startHeading: "Start trip",
+  startOdometerLabel: "Enter the reading on the odometer (km)",
+  destinationLabel: "Destination (optional)",
+  destinationPlaceholder: "e.g. Kochi port",
+  startButton: "Start trip",
+  startingButton: "Starting trip",
+  backButton: "Back",
+  activeHeading: "Active trip",
+  endTripButton: "End trip",
+  endingButton: "Ending trip",
+  endHeading: "End trip",
+  doneButton: "Done",
+} as const;
+
+function formatTimeIst(iso: string): string {
+  return new Date(iso).toLocaleString("en-IN", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Kolkata",
+  });
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export function DriverTripsClient() {
+  const router = useRouter();
+  const [screen, setScreen] = React.useState<ScreenState>({ kind: "loading" });
+  const [vehicles, setVehicles] = React.useState<AvailableVehicleDto[]>([]);
+  const [driverName, setDriverName] = React.useState<string>("Driver");
+  const [error, setError] = React.useState<string | null>(null);
+
+  // Start / end form state
+  const [odometerKm, setOdometerKm] = React.useState<number | null>(null);
+  const [destination, setDestination] = React.useState("");
+  const [isSubmitting, setIsSubmitting] = React.useState(false);
+
+  // Single idempotency key per pending submission prevents double-tap duplicates
+  const idempotencyKeyRef = React.useRef<string | null>(null);
+  const inFlightRef = React.useRef(false);
+
+  const loadState = React.useCallback(async () => {
+    setError(null);
+    try {
+      const [meRes, activeRes, availRes] = await Promise.all([
+        fetch("/api/v1/me"),
+        fetch("/api/v1/trips/active"),
+        fetch("/api/v1/vehicles/available"),
+      ]);
+
+      if (meRes.status === 401 || activeRes.status === 401) {
+        router.replace("/login");
+        return;
+      }
+
+      if (meRes.ok) {
+        const meJson = (await meRes.json()) as {
+          data?: { user: { name: string }; mustChangePassword: boolean };
+        };
+        if (meJson.data?.mustChangePassword) {
+          router.replace("/change-password");
+          return;
+        }
+        if (meJson.data?.user.name) {
+          setDriverName(meJson.data.user.name);
+        }
+      }
+
+      if (availRes.ok) {
+        const availJson = (await availRes.json()) as { data: AvailableVehicleDto[] };
+        setVehicles(availJson.data);
+      }
+
+      if (activeRes.ok) {
+        const activeJson = (await activeRes.json()) as { data: TripDto | null };
+        if (activeJson.data) {
+          setScreen({ kind: "active", trip: activeJson.data });
+          return;
+        }
+      }
+
+      setScreen({ kind: "picker" });
+    } catch {
+      setError("Unable to reach the server. Check your connection and try again.");
+      setScreen({ kind: "picker" });
+    }
+  }, [router]);
+
+  React.useEffect(() => {
+    void loadState();
+  }, [loadState]);
+
+  function selectVehicle(vehicle: AvailableVehicleDto) {
+    setError(null);
+    idempotencyKeyRef.current = generateIdempotencyKey();
+    setOdometerKm(vehicle.currentOdometer);
+    setDestination("");
+    setScreen({ kind: "start-confirm", vehicle });
+  }
+
+  async function handleStartTrip() {
+    if (screen.kind !== "start-confirm" || inFlightRef.current) return;
+    if (odometerKm === null || odometerKm < screen.vehicle.currentOdometer) {
+      setError(
+        mapTripApiError("ODOMETER_TOO_LOW", undefined, {
+          minAllowedKm: screen.vehicle.currentOdometer,
+        }),
+      );
+      return;
+    }
+
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    setError(null);
+    const key = idempotencyKeyRef.current ?? generateIdempotencyKey();
+    idempotencyKeyRef.current = key;
+
+    try {
+      const response = await fetch("/api/v1/trips", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": key,
+        },
+        body: JSON.stringify({
+          vehicleId: screen.vehicle.id,
+          startKm: odometerKm,
+          ...(destination.trim() ? { destination: destination.trim() } : {}),
+        }),
+      });
+
+      const json = (await response.json()) as {
+        data?: TripDto;
+        error?: { code?: string; message?: string; details?: { minAllowedKm?: number } };
+      };
+
+      if (!response.ok || !json.data) {
+        setError(mapTripApiError(json.error?.code, json.error?.message, json.error?.details));
+        return;
+      }
+
+      idempotencyKeyRef.current = null;
+      await loadState();
+    } catch {
+      setError("Unable to reach the server. Check your connection and try again.");
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  function openEndConfirm(trip: TripDto) {
+    setError(null);
+    idempotencyKeyRef.current = generateIdempotencyKey();
+    setOdometerKm(trip.startKm);
+    setScreen({ kind: "end-confirm", trip });
+  }
+
+  async function handleEndTrip() {
+    if (screen.kind !== "end-confirm" || inFlightRef.current) return;
+    if (odometerKm === null || odometerKm < screen.trip.startKm) {
+      setError(
+        mapTripApiError("ODOMETER_TOO_LOW", undefined, {
+          minAllowedKm: screen.trip.startKm,
+        }),
+      );
+      return;
+    }
+
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    setError(null);
+    const key = idempotencyKeyRef.current ?? generateIdempotencyKey();
+    idempotencyKeyRef.current = key;
+
+    try {
+      const response = await fetch(`/api/v1/trips/${screen.trip.id}/end`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": key,
+        },
+        body: JSON.stringify({ endKm: odometerKm }),
+      });
+
+      const json = (await response.json()) as {
+        data?: TripDto;
+        error?: {
+          code?: string;
+          message?: string;
+          details?: { minAllowedKm?: number; reason?: string };
+        };
+      };
+
+      if (!response.ok || !json.data) {
+        setError(mapTripApiError(json.error?.code, json.error?.message, json.error?.details));
+        return;
+      }
+
+      idempotencyKeyRef.current = null;
+      setScreen({
+        kind: "result",
+        trip: {
+          ...json.data,
+          vehicle: screen.trip.vehicle,
+        },
+      });
+    } catch {
+      setError("Unable to reach the server. Check your connection and try again.");
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
+  let actionBar: React.ReactNode = null;
+  if (screen.kind === "start-confirm") {
+    actionBar = (
+      <div className="flex gap-3">
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          disabled={isSubmitting}
+          onClick={() => {
+            setError(null);
+            setScreen({ kind: "picker" });
+          }}
+          className="min-w-[88px]"
+        >
+          {COPY.backButton}
+        </Button>
+        <Button
+          type="button"
+          size="lg"
+          disabled={isSubmitting}
+          onClick={() => void handleStartTrip()}
+          className="flex-1"
+        >
+          {isSubmitting ? COPY.startingButton : COPY.startButton}
+        </Button>
+      </div>
+    );
+  } else if (screen.kind === "active") {
+    actionBar = (
+      <Button
+        type="button"
+        size="lg"
+        onClick={() => openEndConfirm(screen.trip)}
+        className="w-full"
+      >
+        {COPY.endTripButton}
+      </Button>
+    );
+  } else if (screen.kind === "end-confirm") {
+    actionBar = (
+      <div className="flex gap-3">
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          disabled={isSubmitting}
+          onClick={() => {
+            setError(null);
+            setScreen({ kind: "active", trip: screen.trip });
+          }}
+          className="min-w-[88px]"
+        >
+          {COPY.backButton}
+        </Button>
+        <Button
+          type="button"
+          size="lg"
+          disabled={isSubmitting}
+          onClick={() => void handleEndTrip()}
+          className="flex-1"
+        >
+          {isSubmitting ? COPY.endingButton : COPY.endTripButton}
+        </Button>
+      </div>
+    );
+  } else if (screen.kind === "result") {
+    actionBar = (
+      <Button
+        type="button"
+        size="lg"
+        onClick={() => void loadState()}
+        className="w-full"
+      >
+        {COPY.doneButton}
+      </Button>
+    );
+  }
+
+  return (
+    <DriverShell title={COPY.title} driverName={driverName} activeNav="trips" actionBar={actionBar}>
+      <div className="flex flex-col gap-4">
+        {error && (
+          <div
+            role="alert"
+            className="rounded-panel border border-brake bg-sheet px-3.5 py-3 text-14 font-medium text-brake"
+          >
+            {error}
+          </div>
+        )}
+
+        {screen.kind === "loading" && (
+          <div className="rounded-panel border border-rule bg-sheet p-4 text-14 text-slate">
+            Loading trip status
+          </div>
+        )}
+
+        {screen.kind === "picker" && (
+          <section className="rounded-panel border border-rule bg-sheet overflow-hidden">
+            <div className="border-b border-rule px-4 py-3">
+              <h2 className="font-condensed text-19 font-semibold text-ink">
+                {COPY.pickerHeading}
+              </h2>
+            </div>
+
+            {vehicles.length === 0 ? (
+              <p className="p-4 text-14 text-slate">{COPY.emptyVehicles}</p>
+            ) : (
+              <ul className="divide-y divide-rule">
+                {vehicles.map((vehicle) => (
+                  <li key={vehicle.id}>
+                    <button
+                      type="button"
+                      disabled={vehicle.inUse}
+                      onClick={() => selectVehicle(vehicle)}
+                      className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-chalk/60 focus-visible:outline-2 focus-visible:outline-signboard focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="font-condensed text-19 font-semibold text-ink">
+                          {vehicle.registrationNo}
+                        </div>
+                        <div className="truncate text-13 text-slate">
+                          {vehicle.name}
+                        </div>
+                      </div>
+                      <div className="flex flex-col items-end shrink-0">
+                        <span className="font-condensed text-16 font-semibold tabular-nums text-ink">
+                          {vehicle.currentOdometer.toLocaleString("en-IN")} km
+                        </span>
+                        {vehicle.inUse && (
+                          <StatusTag variant="unverified">On trip</StatusTag>
+                        )}
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {screen.kind === "start-confirm" && (
+          <section className="flex flex-col gap-5 rounded-panel border border-rule bg-sheet p-4">
+            <div className="border-b border-rule pb-3">
+              <h2 className="font-condensed text-23 font-semibold text-ink">
+                {COPY.startHeading}
+              </h2>
+              <p className="text-14 text-slate">
+                {screen.vehicle.registrationNo} ({screen.vehicle.name})
+              </p>
+            </div>
+
+            <OdometerInput
+              id="start-odometer"
+              label={COPY.startOdometerLabel}
+              lastReadingKm={screen.vehicle.currentOdometer}
+              value={odometerKm}
+              onChange={setOdometerKm}
+              disabled={isSubmitting}
+              autoFocus
+            />
+
+            <Field id="trip-destination" label={COPY.destinationLabel}>
+              <Input
+                type="text"
+                placeholder={COPY.destinationPlaceholder}
+                value={destination}
+                onChange={(e) => setDestination(e.target.value)}
+                disabled={isSubmitting}
+              />
+            </Field>
+          </section>
+        )}
+
+        {screen.kind === "active" && (
+          <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-4">
+            <div className="flex items-start justify-between gap-3 border-b border-rule pb-3">
+              <div>
+                <h2 className="font-condensed text-23 font-semibold text-ink">
+                  {screen.trip.vehicle?.registrationNo ?? "Vehicle"}
+                </h2>
+                <p className="text-14 text-slate">{screen.trip.vehicle?.name ?? ""}</p>
+              </div>
+              <StatusTag variant="verified">On trip</StatusTag>
+            </div>
+
+            <dl className="divide-y divide-rule text-14">
+              <div className="flex items-center justify-between py-2.5 first:pt-0">
+                <dt className="text-slate">Start reading</dt>
+                <dd className="font-condensed text-19 font-semibold tabular-nums text-ink">
+                  {screen.trip.startKm.toLocaleString("en-IN")} km
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <dt className="text-slate">Time out</dt>
+                <dd className="font-medium text-ink tabular-nums">
+                  {formatTimeIst(screen.trip.startedAt)}
+                </dd>
+              </div>
+              {screen.trip.destination && (
+                <div className="flex items-center justify-between py-2.5 last:pb-0">
+                  <dt className="text-slate">Destination</dt>
+                  <dd className="font-medium text-ink">{screen.trip.destination}</dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        )}
+
+        {screen.kind === "end-confirm" && (
+          <section className="flex flex-col gap-5 rounded-panel border border-rule bg-sheet p-4">
+            <div className="border-b border-rule pb-3">
+              <h2 className="font-condensed text-23 font-semibold text-ink">
+                {COPY.endHeading}
+              </h2>
+              <p className="text-14 text-slate">
+                {screen.trip.vehicle?.registrationNo ?? "Vehicle"} (started at{" "}
+                {screen.trip.startKm.toLocaleString("en-IN")} km)
+              </p>
+            </div>
+
+            <OdometerInput
+              id="end-odometer"
+              label={COPY.startOdometerLabel}
+              lastReadingKm={screen.trip.startKm}
+              value={odometerKm}
+              onChange={setOdometerKm}
+              disabled={isSubmitting}
+              autoFocus
+            />
+          </section>
+        )}
+
+        {screen.kind === "result" && (
+          <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-4">
+            <div className="border-b border-rule pb-3 space-y-2">
+              <DistanceRoll distanceKm={screen.trip.distanceKm ?? 0} />
+              <h2 className="font-condensed text-23 font-semibold text-ink">
+                Trip closed. {(screen.trip.distanceKm ?? 0).toLocaleString("en-IN")} km logged.
+              </h2>
+            </div>
+
+            <dl className="divide-y divide-rule text-14">
+              <div className="flex items-center justify-between py-2.5 first:pt-0">
+                <dt className="text-slate">Vehicle</dt>
+                <dd className="font-medium text-ink">
+                  {screen.trip.vehicle?.registrationNo ?? "Vehicle"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5">
+                <dt className="text-slate">Start reading</dt>
+                <dd className="font-condensed text-16 font-semibold tabular-nums text-ink">
+                  {screen.trip.startKm.toLocaleString("en-IN")} km
+                </dd>
+              </div>
+              <div className="flex items-center justify-between py-2.5 last:pb-0">
+                <dt className="text-slate">End reading</dt>
+                <dd className="font-condensed text-16 font-semibold tabular-nums text-ink">
+                  {(screen.trip.endKm ?? screen.trip.startKm).toLocaleString("en-IN")} km
+                </dd>
+              </div>
+            </dl>
+          </section>
+        )}
+      </div>
+    </DriverShell>
+  );
+}
