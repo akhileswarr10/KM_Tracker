@@ -3,7 +3,22 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { StatusTag } from "@/components/ui/status-tag";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { VehicleForm } from "../vehicle-form";
 import {
   formatDisplayDate,
@@ -11,12 +26,33 @@ import {
   type VehicleDetailDto,
 } from "../vehicle-types";
 
+interface MileageIntervalDto {
+  method: "FULL_TO_FULL" | "RESERVE_TO_RESERVE";
+  startAnchor: { odometerKm: number; filledAt: string };
+  endAnchor: { odometerKm: number; filledAt: string };
+  distanceKm: number;
+  litres: number;
+  mileageKmPerLitre: number;
+  isApproximate: boolean;
+  isImplausible: boolean;
+}
+
+interface VehicleMileageDto {
+  vehicleId: string;
+  configuredMethod: "FULL_TO_FULL" | "RESERVE_TO_RESERVE" | "AUTO";
+  methodUsed: "FULL_TO_FULL" | "RESERVE_TO_RESERVE";
+  runningMedian: number | null;
+  intervals: MileageIntervalDto[];
+}
+
 interface VehicleDetailClientProps {
   vehicleId: string;
 }
 
 export function VehicleDetailClient({ vehicleId }: VehicleDetailClientProps) {
   const [vehicle, setVehicle] = React.useState<VehicleDetailDto | null>(null);
+  const [mileage, setMileage] = React.useState<VehicleMileageDto | null>(null);
+  const [isUpdatingMethod, setIsUpdatingMethod] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
@@ -26,19 +62,47 @@ export function VehicleDetailClient({ vehicleId }: VehicleDetailClientProps) {
     setIsLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/v1/vehicles/${vehicleId}`);
-      if (!response.ok) {
+      const [vehicleRes, mileageRes] = await Promise.all([
+        fetch(`/api/v1/vehicles/${vehicleId}`),
+        fetch(`/api/v1/vehicles/${vehicleId}/mileage`),
+      ]);
+      if (!vehicleRes.ok) {
         setError("Vehicle not found or could not be loaded.");
         return;
       }
-      const json = (await response.json()) as { data: VehicleDetailDto };
+      const json = (await vehicleRes.json()) as { data: VehicleDetailDto };
       setVehicle(json.data);
+      if (mileageRes.ok) {
+        const mileageJson = (await mileageRes.json()) as { data: VehicleMileageDto };
+        setMileage(mileageJson.data);
+      }
     } catch {
       setError("Unable to reach the server. Check your connection and try again.");
     } finally {
       setIsLoading(false);
     }
   }, [vehicleId]);
+
+  async function handleMethodChange(nextMethod: "FULL_TO_FULL" | "RESERVE_TO_RESERVE" | "AUTO") {
+    setIsUpdatingMethod(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/v1/vehicles/${vehicleId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mileageMethod: nextMethod }),
+      });
+      if (!res.ok) {
+        setActionError("Could not update mileage method.");
+        return;
+      }
+      await loadVehicle();
+    } catch {
+      setActionError("Unable to reach the server.");
+    } finally {
+      setIsUpdatingMethod(false);
+    }
+  }
 
   React.useEffect(() => {
     void loadVehicle();
@@ -185,6 +249,111 @@ export function VehicleDetailClient({ vehicleId }: VehicleDetailClientProps) {
                   {isDeactivating ? "Deactivating" : "Deactivate vehicle"}
                 </Button>
               </div>
+            </div>
+          )}
+        </section>
+
+        <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-5 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-3">
+            <div>
+              <h2 className="font-condensed text-19 font-semibold text-ink">Mileage</h2>
+              <p className="text-13 text-slate">
+                Computed from fuel records only. Method used:{" "}
+                <span className="font-medium text-ink">
+                  {mileage?.methodUsed === "RESERVE_TO_RESERVE"
+                    ? "Reserve-to-reserve"
+                    : "Full-to-full"}
+                </span>
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="text-right">
+                <div className="text-12 text-slate">Running median</div>
+                <div className="flex items-center justify-end gap-2">
+                  <span className="font-condensed text-23 font-semibold tabular-nums text-ink">
+                    {mileage?.runningMedian !== null && mileage?.runningMedian !== undefined
+                      ? `${mileage.runningMedian.toFixed(2)} km/L`
+                      : "—"}
+                  </span>
+                  {mileage &&
+                    mileage.methodUsed === "RESERVE_TO_RESERVE" &&
+                    mileage.intervals.some((i) => !i.isImplausible && i.isApproximate) && (
+                      <StatusTag variant="unverified">Approximate</StatusTag>
+                    )}
+                </div>
+              </div>
+
+              <div className="w-48">
+                <Select
+                  value={mileage?.configuredMethod ?? vehicle.mileageMethod}
+                  onValueChange={(v) =>
+                    void handleMethodChange(v as "FULL_TO_FULL" | "RESERVE_TO_RESERVE" | "AUTO")
+                  }
+                  disabled={isUpdatingMethod}
+                >
+                  <SelectTrigger aria-label="Mileage calculation method">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="AUTO">Auto</SelectItem>
+                    <SelectItem value="FULL_TO_FULL">Full-to-full</SelectItem>
+                    <SelectItem value="RESERVE_TO_RESERVE">Reserve-to-reserve</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+
+          {!mileage || mileage.intervals.length === 0 ? (
+            <p className="py-4 text-14 text-slate">
+              Not enough fuel fill-ups to compute a mileage interval yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Range (km)</TableHead>
+                    <TableHead className="text-right">Distance</TableHead>
+                    <TableHead className="text-right">Litres</TableHead>
+                    <TableHead className="text-right">Mileage</TableHead>
+                    <TableHead>Flags</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {mileage.intervals.map((interval, idx) => (
+                    <TableRow key={`${interval.startAnchor.odometerKm}-${interval.endAnchor.odometerKm}-${idx}`}>
+                      <TableCell className="tabular-nums whitespace-nowrap">
+                        {interval.startAnchor.odometerKm.toLocaleString("en-IN")} &rarr;{" "}
+                        {interval.endAnchor.odometerKm.toLocaleString("en-IN")}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums whitespace-nowrap">
+                        {interval.distanceKm.toLocaleString("en-IN")} km
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums whitespace-nowrap">
+                        {interval.litres.toFixed(2)} L
+                      </TableCell>
+                      <TableCell className="text-right font-condensed text-16 font-semibold tabular-nums whitespace-nowrap">
+                        {interval.mileageKmPerLitre.toFixed(2)} km/L
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          {interval.isApproximate && (
+                            <StatusTag variant="unverified">Approximate</StatusTag>
+                          )}
+                          {interval.isImplausible && (
+                            <StatusTag variant="error">Implausible</StatusTag>
+                          )}
+                          {!interval.isApproximate && !interval.isImplausible && (
+                            <span className="text-12 text-slate">—</span>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </div>
           )}
         </section>

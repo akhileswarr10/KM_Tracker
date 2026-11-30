@@ -3,6 +3,7 @@ import {
   createVehicle,
   deactivateVehicle,
   getVehicle,
+  getVehicleMileage,
   listAvailableVehicles,
   listVehicles,
   updateVehicle,
@@ -147,6 +148,27 @@ export function createDeactivateVehicleHandler(prisma?: PrismaClient) {
         id,
       );
       return { data: updated };
+    },
+  );
+}
+
+export function createVehicleMileageHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params }) => {
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Vehicle not found");
+      }
+      const mileage = await getVehicleMileage(
+        db,
+        toServiceCtx({ user, sessionId, requestId }),
+        id,
+      );
+      return { data: mileage };
     },
   );
 }
