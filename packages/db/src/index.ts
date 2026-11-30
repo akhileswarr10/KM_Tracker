@@ -1,0 +1,33 @@
+// @vkm/db public API — the only package in the monorepo permitted to import @prisma/client.
+export { createPrismaClient, getPrismaClient } from "./client";
+export { PrismaClient, Prisma } from "@prisma/client";
+export type {
+  User,
+  Session,
+  Vehicle,
+  Trip,
+  Expense,
+  FuelRecord,
+  MaintenanceRecord,
+  HandoverRecord,
+  VehicleIssue,
+  Attachment,
+  Notification,
+  AuditLog,
+  IdempotencyKey,
+  Role,
+  SessionKind,
+  VehicleStatus,
+  MileageMethod,
+  TripStatus,
+  ClosureType,
+  EndKmSource,
+  ReviewStatus,
+  ReviewReason,
+  ExpenseCategory,
+  TankType,
+  FuelLevel,
+  HandoverCondition,
+  IssueStatus,
+  AttachmentKind,
+} from "@prisma/client";

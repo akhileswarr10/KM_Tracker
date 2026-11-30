@@ -1,0 +1,17 @@
+# Replace @akhileswarr10, then run: bash scripts/lock-update.sh
+# GitHub: Settings > Branches > protect main > require pull request reviews
+# and "Require review from Code Owners".
+/AGENTS.md                              @akhileswarr10
+/CLAUDE.md                              @akhileswarr10
+/docs/SPEC.md                           @akhileswarr10
+/docs/BUSINESS_RULES.md                 @akhileswarr10
+/docs/ARCHITECTURE.md                   @akhileswarr10
+/docs/API_CONTRACT.md                   @akhileswarr10
+/docs/DESIGN_BRIEF.md                   @akhileswarr10
+/prompts/                               @akhileswarr10
+/locks/                                 @akhileswarr10
+/scripts/lock-*.sh                      @akhileswarr10
+/.githooks/                             @akhileswarr10
+/.claude/                               @akhileswarr10
+/.github/                               @akhileswarr10
+/packages/db/prisma/migrations/         @akhileswarr10

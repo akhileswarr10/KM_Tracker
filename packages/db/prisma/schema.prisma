@@ -1,0 +1,467 @@
+// packages/db/prisma/schema.prisma
+// All models as specified in docs/ARCHITECTURE.md section 4.
+// Hand-written SQL invariants (partial unique indexes, CHECK constraints, trigger)
+// are applied in migration 002_db_invariants.sql — not declared here.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  ADMIN
+  DRIVER
+}
+
+enum SessionKind {
+  WEB
+  MOBILE
+}
+
+enum VehicleStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum MileageMethod {
+  FULL_TO_FULL
+  RESERVE_TO_RESERVE
+  AUTO
+}
+
+enum TripStatus {
+  ACTIVE
+  CLOSED
+}
+
+enum ClosureType {
+  DRIVER_LIVE
+  DRIVER_LATE
+  DRIVER_UNKNOWN
+  ADMIN
+  NEXT_DRIVER
+}
+
+enum EndKmSource {
+  DRIVER_LIVE
+  DRIVER_LATE
+  UNKNOWN
+  ADMIN_ESTIMATE
+  ADMIN_CONFIRMED
+  NEXT_TRIP_START
+}
+
+enum ReviewStatus {
+  NONE
+  PENDING
+  RESOLVED
+}
+
+enum ReviewReason {
+  LATE_CLOSURE
+  UNKNOWN_END
+  NEXT_DRIVER_CLOSURE
+  LARGE_DISTANCE
+  ZERO_DISTANCE
+}
+
+enum ExpenseCategory {
+  FUEL
+  MAINTENANCE
+  REPAIRS
+  INSURANCE
+  PUC
+  TYRES
+  OTHER
+}
+
+enum TankType {
+  FULL
+  PARTIAL
+}
+
+enum FuelLevel {
+  EMPTY
+  QUARTER
+  HALF
+  THREE_QUARTER
+  FULL
+}
+
+enum HandoverCondition {
+  GOOD
+  MINOR_ISSUES
+  NEEDS_ATTENTION
+}
+
+enum IssueStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum AttachmentKind {
+  ODOMETER_START
+  ODOMETER_END
+  RECEIPT
+  CONDITION
+  OTHER
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+model User {
+  id                 String    @id @default(uuid())
+  loginId            String    @unique
+  name               String
+  role               Role
+  passwordHash       String
+  isActive           Boolean   @default(true)
+  mustChangePassword Boolean   @default(true)
+  phone              String?
+  createdAt          DateTime  @default(now()) @db.Timestamptz
+
+  sessions           Session[]
+  tripsAsDriver      Trip[]             @relation("DriverTrips")
+  tripsClosedBy      Trip[]             @relation("ClosedByTrips")
+  tripsReviewedBy    Trip[]             @relation("ReviewedByTrips")
+  expensesAdded      Expense[]
+  fuelRecorded       FuelRecord[]
+  maintenanceCreated MaintenanceRecord[]
+  handoversTo        HandoverRecord[]   @relation("HandoverToDriver")
+  handoversFrom      HandoverRecord[]   @relation("HandoverFromDriver")
+  issuesReported     VehicleIssue[]     @relation("ReportedIssues")
+  issuesResolved     VehicleIssue[]     @relation("ResolvedIssues")
+  attachmentsUploaded Attachment[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  idempotencyKeys    IdempotencyKey[]
+  voidedTrips        Trip[]             @relation("VoidedByTrips")
+  voidedExpenses     Expense[]          @relation("VoidedByExpenses")
+  voidedFuelRecords  FuelRecord[]       @relation("VoidedByFuelRecords")
+  voidedMaintenances MaintenanceRecord[] @relation("VoidedByMaintenances")
+}
+
+model Session {
+  id          String      @id @default(uuid())
+  userId      String
+  tokenHash   String
+  kind        SessionKind
+  expiresAt   DateTime    @db.Timestamptz
+  lastUsedAt  DateTime    @db.Timestamptz
+  revokedAt   DateTime?   @db.Timestamptz
+  userAgent   String?
+  ip          String?
+  createdAt   DateTime    @default(now()) @db.Timestamptz
+
+  user        User        @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([tokenHash])
+}
+
+model Vehicle {
+  id                  String        @id @default(uuid())
+  registrationNo      String        @unique
+  name                String
+  brand               String
+  model               String
+  type                String
+  fuelType            String
+  initialOdometer     Int
+  currentOdometer     Int
+  insuranceExpiry     DateTime?     @db.Date
+  pucExpiry           DateTime?     @db.Date
+  status              VehicleStatus @default(ACTIVE)
+  mileageMethod       MileageMethod @default(AUTO)
+  requireOdometerPhoto Boolean      @default(false)
+  createdAt           DateTime      @default(now()) @db.Timestamptz
+
+  trips               Trip[]
+  expenses            Expense[]
+  fuelRecords         FuelRecord[]
+  maintenanceRecords  MaintenanceRecord[]
+  handoverRecords     HandoverRecord[]
+  issues              VehicleIssue[]
+}
+
+model Trip {
+  id             String       @id @default(uuid())
+  vehicleId      String
+  driverId       String
+  startKm        Int
+  endKm          Int?
+  distanceKm     Int?
+  startedAt      DateTime     @db.Timestamptz
+  endedAt        DateTime?    @db.Timestamptz
+  status         TripStatus   @default(ACTIVE)
+  closureType    ClosureType?
+  closedById     String?
+  closureReason  String?
+  endKmSource    EndKmSource?
+  isVerified     Boolean      @default(false)
+  endKmUpperBound Int?
+  reviewStatus   ReviewStatus @default(NONE)
+  reviewReason   ReviewReason?
+  reviewNote     String?
+  reviewedById   String?
+  reviewedAt     DateTime?    @db.Timestamptz
+  destination    String?
+  // Void fields — OD-1: domain records are voided, never hard-deleted
+  voidedAt       DateTime?    @db.Timestamptz
+  voidedById     String?
+  voidReason     String?
+  createdAt      DateTime     @default(now()) @db.Timestamptz
+
+  vehicle        Vehicle      @relation(fields: [vehicleId], references: [id])
+  driver         User         @relation("DriverTrips", fields: [driverId], references: [id])
+  closedBy       User?        @relation("ClosedByTrips", fields: [closedById], references: [id])
+  reviewedBy     User?        @relation("ReviewedByTrips", fields: [reviewedById], references: [id])
+  voidedBy       User?        @relation("VoidedByTrips", fields: [voidedById], references: [id])
+  attachments    Attachment[]
+  handoversOpened HandoverRecord[] @relation("HandoverOpenedTrip")
+  handoversClosed HandoverRecord[] @relation("HandoverClosedTrip")
+
+  @@index([vehicleId, startedAt])
+  @@index([driverId, startedAt])
+  @@index([status])
+  @@index([reviewStatus])
+  @@index([vehicleId])
+  @@index([driverId])
+  @@index([closedById])
+  @@index([reviewedById])
+  @@index([voidedById])
+}
+
+model Expense {
+  id          String          @id @default(uuid())
+  vehicleId   String
+  category    ExpenseCategory
+  amount      Decimal         @db.Decimal(12, 2)
+  expenseDate DateTime        @db.Date
+  addedById   String
+  description String?
+  // Void fields — OD-1
+  voidedAt    DateTime?       @db.Timestamptz
+  voidedById  String?
+  voidReason  String?
+  createdAt   DateTime        @default(now()) @db.Timestamptz
+
+  vehicle     Vehicle         @relation(fields: [vehicleId], references: [id])
+  addedBy     User            @relation(fields: [addedById], references: [id])
+  voidedBy    User?           @relation("VoidedByExpenses", fields: [voidedById], references: [id])
+  fuelRecord  FuelRecord?
+  maintenance MaintenanceRecord?
+  attachments Attachment[]
+
+  @@index([vehicleId, expenseDate])
+  @@index([addedById])
+  @@index([vehicleId])
+  @@index([voidedById])
+}
+
+model FuelRecord {
+  id             String    @id @default(uuid())
+  vehicleId      String
+  expenseId      String    @unique
+  recordedById   String
+  filledAt       DateTime  @db.Timestamptz
+  odometerKm     Int
+  litres         Decimal   @db.Decimal(10, 3)
+  pricePerLitre  Decimal   @db.Decimal(10, 2)
+  tankType       TankType
+  atReserve      Boolean
+  kmOnReserve    Int?
+  notes          String?
+  // Void fields — OD-1
+  voidedAt       DateTime? @db.Timestamptz
+  voidedById     String?
+  voidReason     String?
+  createdAt      DateTime  @default(now()) @db.Timestamptz
+
+  vehicle        Vehicle   @relation(fields: [vehicleId], references: [id])
+  expense        Expense   @relation(fields: [expenseId], references: [id])
+  recordedBy     User      @relation(fields: [recordedById], references: [id])
+  voidedBy       User?     @relation("VoidedByFuelRecords", fields: [voidedById], references: [id])
+
+  @@index([vehicleId])
+  @@index([recordedById])
+  @@index([voidedById])
+}
+
+model MaintenanceRecord {
+  id              String    @id @default(uuid())
+  vehicleId       String
+  type            String
+  serviceDate     DateTime  @db.Date
+  odometerKm      Int
+  expenseId       String?   @unique
+  provider        String?
+  nextServiceKm   Int?
+  nextServiceDate DateTime? @db.Date
+  description     String?
+  createdById     String
+  // Void fields — OD-1
+  voidedAt        DateTime? @db.Timestamptz
+  voidedById      String?
+  voidReason      String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz
+
+  vehicle         Vehicle   @relation(fields: [vehicleId], references: [id])
+  expense         Expense?  @relation(fields: [expenseId], references: [id])
+  createdBy       User      @relation(fields: [createdById], references: [id])
+  voidedBy        User?     @relation("VoidedByMaintenances", fields: [voidedById], references: [id])
+  attachments     Attachment[]
+
+  @@index([vehicleId])
+  @@index([createdById])
+  @@index([voidedById])
+}
+
+model HandoverRecord {
+  id            String           @id @default(uuid())
+  vehicleId     String
+  fromDriverId  String?
+  toDriverId    String
+  closedTripId  String?
+  openedTripId  String?
+  handoverAt    DateTime         @db.Timestamptz
+  odometerKm    Int
+  fuelLevel     FuelLevel?
+  condition     HandoverCondition
+  notes         String?
+  createdAt     DateTime         @default(now()) @db.Timestamptz
+
+  vehicle       Vehicle          @relation(fields: [vehicleId], references: [id])
+  fromDriver    User?            @relation("HandoverFromDriver", fields: [fromDriverId], references: [id])
+  toDriver      User             @relation("HandoverToDriver", fields: [toDriverId], references: [id])
+  closedTrip    Trip?            @relation("HandoverClosedTrip", fields: [closedTripId], references: [id])
+  openedTrip    Trip?            @relation("HandoverOpenedTrip", fields: [openedTripId], references: [id])
+  attachments   Attachment[]
+
+  @@index([vehicleId])
+  @@index([fromDriverId])
+  @@index([toDriverId])
+  @@index([closedTripId])
+  @@index([openedTripId])
+}
+
+model VehicleIssue {
+  id           String      @id @default(uuid())
+  vehicleId    String
+  reportedById String
+  title        String
+  description  String
+  status       IssueStatus @default(OPEN)
+  resolvedById String?
+  resolvedAt   DateTime?   @db.Timestamptz
+  createdAt    DateTime    @default(now()) @db.Timestamptz
+
+  vehicle      Vehicle     @relation(fields: [vehicleId], references: [id])
+  reportedBy   User        @relation("ReportedIssues", fields: [reportedById], references: [id])
+  resolvedBy   User?       @relation("ResolvedIssues", fields: [resolvedById], references: [id])
+  attachments  Attachment[]
+
+  @@index([vehicleId])
+  @@index([reportedById])
+  @@index([resolvedById])
+}
+
+model Attachment {
+  id            String         @id @default(uuid())
+  kind          AttachmentKind
+  storageKey    String
+  mime          String
+  sizeBytes     Int
+  uploadedById  String
+  // Exactly-one-parent enforced by CHECK constraint in migration 002
+  tripId        String?
+  expenseId     String?
+  maintenanceId String?
+  handoverId    String?
+  issueId       String?
+  createdAt     DateTime       @default(now()) @db.Timestamptz
+
+  uploadedBy    User           @relation(fields: [uploadedById], references: [id])
+  trip          Trip?          @relation(fields: [tripId], references: [id])
+  expense       Expense?       @relation(fields: [expenseId], references: [id])
+  maintenance   MaintenanceRecord? @relation(fields: [maintenanceId], references: [id])
+  handover      HandoverRecord? @relation(fields: [handoverId], references: [id])
+  issue         VehicleIssue?  @relation(fields: [issueId], references: [id])
+
+  @@index([uploadedById])
+  @@index([tripId])
+  @@index([expenseId])
+  @@index([maintenanceId])
+  @@index([handoverId])
+  @@index([issueId])
+}
+
+model Notification {
+  id          String    @id @default(uuid())
+  userId      String
+  type        String
+  dedupeKey   String
+  title       String
+  body        String
+  entityType  String?
+  entityId    String?
+  readAt      DateTime? @db.Timestamptz
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  user        User      @relation(fields: [userId], references: [id])
+
+  @@unique([userId, dedupeKey])
+  @@index([userId])
+}
+
+model AuditLog {
+  id          String    @id @default(uuid())
+  actorId     String?
+  action      String
+  entityType  String
+  entityId    String
+  before      Json?
+  after       Json?
+  reason      String?
+  requestId   String
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  actor       User?     @relation(fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+}
+
+model IdempotencyKey {
+  id             String   @id @default(uuid())
+  userId         String
+  key            String
+  route          String
+  requestHash    String
+  responseStatus Int
+  responseBody   Json
+  createdAt      DateTime @default(now()) @db.Timestamptz
+
+  user           User     @relation(fields: [userId], references: [id])
+
+  @@unique([userId, key, route])
+  @@index([userId])
+}
+
+model RateLimitBucket {
+  key          String    @id
+  count        Int       @default(0)
+  windowStart  DateTime  @db.Timestamptz
+  blockedUntil DateTime? @db.Timestamptz
+}

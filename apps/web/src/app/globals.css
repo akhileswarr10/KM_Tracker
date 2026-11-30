@@ -1,0 +1,58 @@
+@import "tailwindcss";
+@config "../../tailwind.config.ts";
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--color-rule);
+  }
+
+  html,
+  body {
+    font-variant-numeric: tabular-nums;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline-width: 2px;
+    outline-style: solid;
+    outline-color: var(--color-signboard);
+    outline-offset: 2px;
+  }
+}
+
+@utility type-13 {
+  font-size: 13px;
+  line-height: 18px;
+}
+@utility type-14 {
+  font-size: 14px;
+  line-height: 20px;
+}
+@utility type-15 {
+  font-size: 15px;
+  line-height: 22px;
+}
+@utility type-16 {
+  font-size: 16px;
+  line-height: 24px;
+}
+@utility type-19 {
+  font-size: 19px;
+  line-height: 26px;
+}
+@utility type-23 {
+  font-size: 23px;
+  line-height: 30px;
+}
+@utility type-28 {
+  font-size: 28px;
+  line-height: 34px;
+}
+@utility type-34 {
+  font-size: 34px;
+  line-height: 40px;
+}
