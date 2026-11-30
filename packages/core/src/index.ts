@@ -6,3 +6,5 @@ export * from "./audit";
 export * from "./auth";
 export * from "./vehicles";
 export * from "./users";
+export * from "./odometer";
+export * from "./trips";
