@@ -25,6 +25,8 @@ export const reviewReasonSchema = z.enum([
   "ZERO_DISTANCE",
 ]);
 
+export const handoverConditionSchema = z.enum(["GOOD", "MINOR_ISSUES", "NEEDS_ATTENTION"]);
+
 export const startTripSchema = z.object({
   vehicleId: z.string().uuid("Select a valid vehicle"),
   startKm: z.coerce
@@ -37,6 +39,9 @@ export const startTripSchema = z.object({
     .max(200, "Destination must be 200 characters or fewer")
     .optional(),
   odometerPhotoId: z.string().uuid().optional(),
+  confirmCloseOpenTripId: z.string().uuid().optional(),
+  handoverCondition: handoverConditionSchema.optional(),
+  handoverNotes: z.string().trim().max(500, "Notes must be 500 characters or fewer").optional(),
 });
 
 export type StartTripRequest = z.input<typeof startTripSchema>;

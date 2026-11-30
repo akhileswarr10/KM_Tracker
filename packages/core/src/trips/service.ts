@@ -2,6 +2,7 @@ import {
   Prisma,
   type ClosureType,
   type EndKmSource,
+  type HandoverCondition,
   type PrismaClient,
   type ReviewReason,
   type ReviewStatus,
@@ -17,6 +18,9 @@ export interface StartTripInput {
   vehicleId: string;
   startKm: number;
   destination?: string | undefined;
+  confirmCloseOpenTripId?: string | undefined;
+  handoverCondition?: HandoverCondition | undefined;
+  handoverNotes?: string | undefined;
 }
 
 export interface EndTripInput {
@@ -25,6 +29,8 @@ export interface EndTripInput {
 
 export interface TripClockDeps {
   now?: Date;
+  /** Test hook invoked inside startTrip transaction after closing open trip & creating new trip. */
+  onBeforeHandoverCreate?: () => Promise<void> | void;
 }
 
 export interface AdminCloseTripInput {
@@ -159,15 +165,6 @@ export async function startTrip(
         throw new AppError("VEHICLE_INACTIVE", "This vehicle is inactive");
       }
 
-      // TR-2 / TR-3: no ACTIVE trip on the vehicle (CL-5 next-driver flow is Phase 4.2)
-      const activeVehicleTrip = await tx.trip.findFirst({
-        where: { vehicleId: vehicle.id, status: "ACTIVE" },
-        select: { id: true },
-      });
-      if (activeVehicleTrip) {
-        throw new AppError("VEHICLE_BUSY", "This vehicle already has an active trip");
-      }
-
       // TR-2 / TR-3: driver has no ACTIVE trip
       const activeDriverTrip = await tx.trip.findFirst({
         where: { driverId: ctx.user.id, status: "ACTIVE" },
@@ -177,12 +174,61 @@ export async function startTrip(
         throw new AppError("DRIVER_HAS_ACTIVE_TRIP", "You already have an active trip");
       }
 
+      // TR-2 / TR-3 / CL-5: check if vehicle has an ACTIVE trip
+      const activeVehicleTrip = await tx.trip.findFirst({
+        where: { vehicleId: vehicle.id, status: "ACTIVE" },
+        include: {
+          driver: { select: { id: true, name: true } },
+        },
+      });
+
+      if (activeVehicleTrip && input.confirmCloseOpenTripId !== activeVehicleTrip.id) {
+        throw new AppError("VEHICLE_BUSY", "This vehicle already has an active trip", {
+          openTrip: {
+            tripId: activeVehicleTrip.id,
+            driverId: activeVehicleTrip.driverId,
+            driverName: activeVehicleTrip.driver.name,
+            startKm: activeVehicleTrip.startKm,
+            startedAt: activeVehicleTrip.startedAt.toISOString(),
+          },
+        });
+      }
+
+      // CL-5: incoming reading must be >= open trip's startKm
+      if (activeVehicleTrip && input.startKm < activeVehicleTrip.startKm) {
+        throw new AppError(
+          "ODOMETER_TOO_LOW",
+          `Reading (${input.startKm} km) is lower than the open trip's start reading (${activeVehicleTrip.startKm} km)`,
+          { minAllowedKm: activeVehicleTrip.startKm },
+        );
+      }
+
       // OD-2 / OD-3: startKm satisfies timeline at "now"
       const timelineCheck = await assertVehicleReadingAllowed(tx, vehicle, {
         readingKm: input.startKm,
         eventAt: startedAt,
         isNow: true,
       });
+
+      let closedOpenTrip: Trip | null = null;
+      if (activeVehicleTrip) {
+        // CL-5 / CL-11: close previous trip with NEXT_TRIP_START, unverified, PENDING
+        closedOpenTrip = await tx.trip.update({
+          where: { id: activeVehicleTrip.id },
+          data: {
+            status: "CLOSED",
+            endKm: input.startKm,
+            distanceKm: input.startKm - activeVehicleTrip.startKm,
+            endedAt: startedAt,
+            closedById: ctx.user.id,
+            closureType: "NEXT_DRIVER",
+            endKmSource: "NEXT_TRIP_START",
+            isVerified: false,
+            reviewStatus: "PENDING",
+            reviewReason: "NEXT_DRIVER_CLOSURE",
+          },
+        });
+      }
 
       // TR-1: create ACTIVE trip
       const trip = await tx.trip.create({
@@ -208,6 +254,53 @@ export async function startTrip(
 
       // CL-7: cap any earlier unresolved closed trips on this vehicle
       await applyUpperBoundCL7(tx, vehicle.id, input.startKm);
+
+      if (closedOpenTrip && activeVehicleTrip) {
+        await deps.onBeforeHandoverCreate?.();
+
+        // HO-1 / CL-11: record handover
+        const handover = await tx.handoverRecord.create({
+          data: {
+            vehicleId: vehicle.id,
+            fromDriverId: activeVehicleTrip.driverId,
+            toDriverId: ctx.user.id,
+            closedTripId: closedOpenTrip.id,
+            openedTripId: trip.id,
+            handoverAt: startedAt,
+            odometerKm: input.startKm,
+            condition: input.handoverCondition ?? "GOOD",
+            notes: input.handoverNotes?.trim() || null,
+          },
+        });
+
+        await audit.record(tx, {
+          actorId: ctx.user.id,
+          action: "TRIP_CLOSED",
+          entityType: "Trip",
+          entityId: closedOpenTrip.id,
+          before: toTripAuditSnapshot(activeVehicleTrip),
+          after: toTripAuditSnapshot(closedOpenTrip),
+          reason: "NEXT_DRIVER",
+          requestId: ctx.requestId,
+        });
+
+        await audit.record(tx, {
+          actorId: ctx.user.id,
+          action: "HANDOVER_CREATED",
+          entityType: "HandoverRecord",
+          entityId: handover.id,
+          after: {
+            vehicleId: vehicle.id,
+            fromDriverId: activeVehicleTrip.driverId,
+            toDriverId: ctx.user.id,
+            closedTripId: closedOpenTrip.id,
+            openedTripId: trip.id,
+            odometerKm: input.startKm,
+            condition: handover.condition,
+          },
+          requestId: ctx.requestId,
+        });
+      }
 
       // AU-1 / AU-4: record audit row in the same transaction
       await audit.record(tx, {

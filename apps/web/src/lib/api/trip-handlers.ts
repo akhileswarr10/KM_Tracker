@@ -94,6 +94,9 @@ export function createStartTripHandler(prisma?: PrismaClient) {
         vehicleId: body.vehicleId,
         startKm: body.startKm,
         destination: body.destination,
+        confirmCloseOpenTripId: body.confirmCloseOpenTripId,
+        handoverCondition: body.handoverCondition,
+        handoverNotes: body.handoverNotes,
       });
       return {
         data: trip,

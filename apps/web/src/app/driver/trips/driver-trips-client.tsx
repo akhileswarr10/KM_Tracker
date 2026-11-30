@@ -9,7 +9,15 @@ import { DriverShell } from "@/components/shells/driver-shell";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { StatusTag } from "@/components/ui/status-tag";
+import { Textarea } from "@/components/ui/textarea";
 import { mapTripApiError } from "./trip-error-copy";
 
 type ScreenState =
@@ -66,6 +74,10 @@ export function DriverTripsClient() {
   // Start / end form state
   const [odometerKm, setOdometerKm] = React.useState<number | null>(null);
   const [destination, setDestination] = React.useState("");
+  const [handoverCondition, setHandoverCondition] = React.useState<
+    "GOOD" | "MINOR_ISSUES" | "NEEDS_ATTENTION"
+  >("GOOD");
+  const [handoverNotes, setHandoverNotes] = React.useState("");
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   // Single idempotency key per pending submission prevents double-tap duplicates
@@ -126,17 +138,26 @@ export function DriverTripsClient() {
   function selectVehicle(vehicle: AvailableVehicleDto) {
     setError(null);
     idempotencyKeyRef.current = generateIdempotencyKey();
-    setOdometerKm(vehicle.currentOdometer);
+    const minKm = vehicle.openTrip
+      ? Math.max(vehicle.currentOdometer, vehicle.openTrip.startKm)
+      : vehicle.currentOdometer;
+    setOdometerKm(minKm);
     setDestination("");
+    setHandoverCondition("GOOD");
+    setHandoverNotes("");
     setScreen({ kind: "start-confirm", vehicle });
   }
 
   async function handleStartTrip() {
     if (screen.kind !== "start-confirm" || inFlightRef.current) return;
-    if (odometerKm === null || odometerKm < screen.vehicle.currentOdometer) {
+    const minKm = screen.vehicle.openTrip
+      ? Math.max(screen.vehicle.currentOdometer, screen.vehicle.openTrip.startKm)
+      : screen.vehicle.currentOdometer;
+
+    if (odometerKm === null || odometerKm < minKm) {
       setError(
         mapTripApiError("ODOMETER_TOO_LOW", undefined, {
-          minAllowedKm: screen.vehicle.currentOdometer,
+          minAllowedKm: minKm,
         }),
       );
       return;
@@ -159,6 +180,13 @@ export function DriverTripsClient() {
           vehicleId: screen.vehicle.id,
           startKm: odometerKm,
           ...(destination.trim() ? { destination: destination.trim() } : {}),
+          ...(screen.vehicle.openTrip
+            ? {
+                confirmCloseOpenTripId: screen.vehicle.openTrip.tripId,
+                handoverCondition,
+                ...(handoverNotes.trim() ? { handoverNotes: handoverNotes.trim() } : {}),
+              }
+            : {}),
         }),
       });
 
@@ -359,9 +387,8 @@ export function DriverTripsClient() {
                   <li key={vehicle.id}>
                     <button
                       type="button"
-                      disabled={vehicle.inUse}
                       onClick={() => selectVehicle(vehicle)}
-                      className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-chalk/60 focus-visible:outline-2 focus-visible:outline-signboard focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-chalk/60 focus-visible:outline-2 focus-visible:outline-signboard focus-visible:-outline-offset-2"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="font-condensed text-19 font-semibold text-ink">
@@ -375,8 +402,8 @@ export function DriverTripsClient() {
                         <span className="font-condensed text-16 font-semibold tabular-nums text-ink">
                           {vehicle.currentOdometer.toLocaleString("en-IN")} km
                         </span>
-                        {vehicle.inUse && (
-                          <StatusTag variant="unverified">On trip</StatusTag>
+                        {vehicle.openTrip && (
+                          <StatusTag variant="unverified">Open trip</StatusTag>
                         )}
                       </div>
                     </button>
@@ -398,10 +425,32 @@ export function DriverTripsClient() {
               </p>
             </div>
 
+            {screen.vehicle.openTrip && (
+              <div className="rounded-panel border border-rule bg-chalk p-3 space-y-1.5 text-14">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-ink">Previous trip still open</span>
+                  <StatusTag variant="unverified">Needs review</StatusTag>
+                </div>
+                <p className="text-slate">
+                  {screen.vehicle.openTrip.driverName} started a trip at{" "}
+                  {formatTimeIst(screen.vehicle.openTrip.startedAt)} with reading{" "}
+                  {screen.vehicle.openTrip.startKm.toLocaleString("en-IN")} km.
+                </p>
+                <p className="text-ink">
+                  Enter the current odometer reading below. The previous trip will be closed at
+                  this reading and sent for admin review.
+                </p>
+              </div>
+            )}
+
             <OdometerInput
               id="start-odometer"
               label={COPY.startOdometerLabel}
-              lastReadingKm={screen.vehicle.currentOdometer}
+              lastReadingKm={
+                screen.vehicle.openTrip
+                  ? Math.max(screen.vehicle.currentOdometer, screen.vehicle.openTrip.startKm)
+                  : screen.vehicle.currentOdometer
+              }
               value={odometerKm}
               onChange={setOdometerKm}
               disabled={isSubmitting}
@@ -417,6 +466,39 @@ export function DriverTripsClient() {
                 disabled={isSubmitting}
               />
             </Field>
+
+            {screen.vehicle.openTrip && (
+              <div className="flex flex-col gap-4 border-t border-rule pt-4">
+                <Field id="handover-condition" label="Vehicle condition (optional)">
+                  <Select
+                    value={handoverCondition}
+                    onValueChange={(v) =>
+                      setHandoverCondition(v as "GOOD" | "MINOR_ISSUES" | "NEEDS_ATTENTION")
+                    }
+                    disabled={isSubmitting}
+                  >
+                    <SelectTrigger id="handover-condition">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="GOOD">Good</SelectItem>
+                      <SelectItem value="MINOR_ISSUES">Minor issues</SelectItem>
+                      <SelectItem value="NEEDS_ATTENTION">Needs attention</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field id="handover-notes" label="Condition note (optional)">
+                  <Textarea
+                    placeholder="Note any scratches, warning lights, or fuel level"
+                    value={handoverNotes}
+                    onChange={(e) => setHandoverNotes(e.target.value)}
+                    disabled={isSubmitting}
+                    rows={2}
+                  />
+                </Field>
+              </div>
+            )}
           </section>
         )}
 
