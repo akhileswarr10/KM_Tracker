@@ -20,12 +20,14 @@ import { StatusTag } from "@/components/ui/status-tag";
 import { Textarea } from "@/components/ui/textarea";
 import { mapTripApiError } from "./trip-error-copy";
 
+type ActiveTripDto = TripDto & { isStale?: boolean };
+
 type ScreenState =
   | { kind: "loading" }
   | { kind: "picker" }
   | { kind: "start-confirm"; vehicle: AvailableVehicleDto }
-  | { kind: "active"; trip: TripDto }
-  | { kind: "end-confirm"; trip: TripDto }
+  | { kind: "active"; trip: ActiveTripDto }
+  | { kind: "end-confirm"; trip: ActiveTripDto }
   | { kind: "result"; trip: TripDto };
 
 const COPY = {
@@ -217,6 +219,42 @@ export function DriverTripsClient() {
     setScreen({ kind: "end-confirm", trip });
   }
 
+  async function handleEndTripUnknown(trip: ActiveTripDto) {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    setError(null);
+    const key = generateIdempotencyKey();
+
+    try {
+      const response = await fetch(`/api/v1/trips/${trip.id}/end-unknown`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": key,
+        },
+        body: JSON.stringify({}),
+      });
+
+      const json = (await response.json()) as {
+        data?: TripDto;
+        error?: { code?: string; message?: string };
+      };
+
+      if (!response.ok || !json.data) {
+        setError(mapTripApiError(json.error?.code, json.error?.message));
+        return;
+      }
+
+      setScreen({ kind: "result", trip: json.data });
+    } catch {
+      setError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  }
+
   async function handleEndTrip() {
     if (screen.kind !== "end-confirm" || inFlightRef.current) return;
     if (odometerKm === null || odometerKm < screen.trip.startKm) {
@@ -302,7 +340,7 @@ export function DriverTripsClient() {
         </Button>
       </div>
     );
-  } else if (screen.kind === "active") {
+  } else if (screen.kind === "active" && !screen.trip.isStale) {
     actionBar = (
       <Button
         type="button"
@@ -503,7 +541,46 @@ export function DriverTripsClient() {
         )}
 
         {screen.kind === "active" && (
-          <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-4">
+          <div className="flex flex-col gap-4">
+            {screen.trip.isStale && (
+              <div
+                role="region"
+                aria-label="Stale trip reminder"
+                className="flex flex-col gap-3 rounded-panel border border-milestone bg-sheet p-4"
+              >
+                <div className="space-y-1">
+                  <h2 className="font-condensed text-23 font-semibold text-ink">
+                    Trip still open
+                  </h2>
+                  <p className="text-14 text-slate">
+                    This trip has been open for more than 16 hours. Close it before starting another trip.
+                  </p>
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Button
+                    type="button"
+                    size="lg"
+                    disabled={isSubmitting}
+                    onClick={() => openEndConfirm(screen.trip)}
+                    className="flex-1"
+                  >
+                    Enter the end reading
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="lg"
+                    disabled={isSubmitting}
+                    onClick={() => void handleEndTripUnknown(screen.trip)}
+                    className="flex-1"
+                  >
+                    I don&apos;t remember
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-4">
             <div className="flex items-start justify-between gap-3 border-b border-rule pb-3">
               <div>
                 <h2 className="font-condensed text-23 font-semibold text-ink">
@@ -535,6 +612,7 @@ export function DriverTripsClient() {
               )}
             </dl>
           </section>
+          </div>
         )}
 
         {screen.kind === "end-confirm" && (
@@ -564,10 +642,18 @@ export function DriverTripsClient() {
         {screen.kind === "result" && (
           <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-4">
             <div className="border-b border-rule pb-3 space-y-2">
-              <DistanceRoll distanceKm={screen.trip.distanceKm ?? 0} />
-              <h2 className="font-condensed text-23 font-semibold text-ink">
-                Trip closed. {(screen.trip.distanceKm ?? 0).toLocaleString("en-IN")} km logged.
-              </h2>
+              {screen.trip.endKm !== null ? (
+                <>
+                  <DistanceRoll distanceKm={screen.trip.distanceKm ?? 0} />
+                  <h2 className="font-condensed text-23 font-semibold text-ink">
+                    Trip closed. {(screen.trip.distanceKm ?? 0).toLocaleString("en-IN")} km logged.
+                  </h2>
+                </>
+              ) : (
+                <h2 className="font-condensed text-23 font-semibold text-ink">
+                  Trip closed. Sent for review.
+                </h2>
+              )}
             </div>
 
             <dl className="divide-y divide-rule text-14">

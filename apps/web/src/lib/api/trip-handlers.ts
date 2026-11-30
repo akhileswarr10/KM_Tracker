@@ -3,9 +3,12 @@ import {
   bulkConfirmReviews,
   correctTrip,
   endTrip,
+  endTripUnknown,
   getActiveTrip,
+  getAdminHomeCounts,
   getReviewQueue,
   getTripById,
+  listStaleActiveTrips,
   listTrips,
   resolveTripReview,
   startTrip,
@@ -242,6 +245,46 @@ export function createVoidTripHandler(prisma?: PrismaClient) {
         reason: body.reason,
       });
       return { data: voided };
+    },
+  );
+}
+
+export function createEndTripUnknownHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      idempotent: true,
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params }) => {
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      const trip = await endTripUnknown(db, toServiceCtx({ user, sessionId, requestId }), id);
+      return { data: trip };
+    },
+  );
+}
+
+export function createStaleTripsHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId }) => {
+      const ctx = toServiceCtx({ user, sessionId, requestId });
+      const [items, counts] = await Promise.all([
+        listStaleActiveTrips(db, ctx),
+        getAdminHomeCounts(db, ctx),
+      ]);
+      return {
+        data: {
+          items,
+          counts,
+        },
+      };
     },
   );
 }

@@ -520,13 +520,40 @@ const TRIP_RELATIONS_INCLUDE = {
 /**
  * Get the caller's currently ACTIVE trip, or null if none exists.
  */
+export type ActiveTripWithStale = TripWithRelations & { isStale: boolean };
+
+export interface AdminHomeCounts {
+  staleTripsCount: number;
+  pendingReviewsCount: number;
+}
+
+/**
+ * Compute the UTC cutoff timestamp before which an ACTIVE trip is considered stale (> STALE_TRIP_HOURS).
+ */
+export function getStaleCutoff(now: Date = new Date()): Date {
+  const config = getConfig();
+  return new Date(now.getTime() - config.STALE_TRIP_HOURS * 60 * 60 * 1000);
+}
+
+/**
+ * Return true when an ACTIVE trip's startedAt is strictly older than STALE_TRIP_HOURS.
+ */
+export function isTripStale(startedAt: Date, now: Date = new Date()): boolean {
+  return startedAt.getTime() < getStaleCutoff(now).getTime();
+}
+
+/**
+ * Get the caller's currently ACTIVE trip, if any, along with its staleness flag.
+ */
 export async function getActiveTrip(
   prisma: PrismaClient,
   ctx: ServiceContext,
-): Promise<TripWithRelations | null> {
+  deps?: TripClockDeps,
+): Promise<ActiveTripWithStale | null> {
   requireAuth(ctx.user);
+  const now = deps?.now ?? new Date();
 
-  return prisma.trip.findFirst({
+  const trip = await prisma.trip.findFirst({
     where: {
       driverId: ctx.user.id,
       status: "ACTIVE",
@@ -534,6 +561,15 @@ export async function getActiveTrip(
     },
     include: TRIP_RELATIONS_INCLUDE,
   });
+
+  if (!trip) {
+    return null;
+  }
+
+  return {
+    ...trip,
+    isStale: isTripStale(trip.startedAt, now),
+  };
 }
 
 /**
@@ -1312,4 +1348,59 @@ export async function bulkConfirmReviews(
     },
     { maxWait: 30_000, timeout: 45_000 },
   );
+}
+
+/**
+ * List all ACTIVE trips older than STALE_TRIP_HOURS (AL-1). Admin-only.
+ */
+export async function listStaleActiveTrips(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  deps?: TripClockDeps,
+): Promise<TripWithRelations[]> {
+  requireAdmin(ctx);
+  const cutoff = getStaleCutoff(deps?.now ?? new Date());
+
+  return prisma.trip.findMany({
+    where: {
+      status: "ACTIVE",
+      voidedAt: null,
+      startedAt: { lt: cutoff },
+    },
+    include: TRIP_RELATIONS_INCLUDE,
+    orderBy: { startedAt: "asc" },
+  });
+}
+
+/**
+ * Counts of stale ACTIVE trips and pending review trips for the admin home ledger (AL-1).
+ */
+export async function getAdminHomeCounts(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  deps?: TripClockDeps,
+): Promise<AdminHomeCounts> {
+  requireAdmin(ctx);
+  const cutoff = getStaleCutoff(deps?.now ?? new Date());
+
+  const [staleTripsCount, pendingReviewsCount] = await Promise.all([
+    prisma.trip.count({
+      where: {
+        status: "ACTIVE",
+        voidedAt: null,
+        startedAt: { lt: cutoff },
+      },
+    }),
+    prisma.trip.count({
+      where: {
+        voidedAt: null,
+        reviewStatus: "PENDING",
+      },
+    }),
+  ]);
+
+  return {
+    staleTripsCount,
+    pendingReviewsCount,
+  };
 }
