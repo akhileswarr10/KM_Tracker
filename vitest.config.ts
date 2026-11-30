@@ -3,11 +3,13 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    fileParallelism: false,
     projects: [
       {
         test: {
           name: "core",
           include: ["packages/core/src/**/*.test.ts"],
+          exclude: ["packages/core/src/**/*.stress.test.ts"],
           environment: "node",
         },
       },

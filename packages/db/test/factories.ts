@@ -111,13 +111,43 @@ export async function createTrip(
   prisma: PrismaClient,
   overrides: CreateTripOverrides = {},
 ): Promise<Trip> {
-  const vehicleId = overrides.vehicleId ?? (await createVehicle(prisma)).id;
-  const driverId = overrides.driverId ?? (await createUser(prisma, { role: "DRIVER" })).id;
+  const uid = randomUUID().slice(0, 6).toUpperCase();
 
   return prisma.trip.create({
     data: {
-      vehicleId,
-      driverId,
+      ...(overrides.vehicleId !== undefined
+        ? { vehicle: { connect: { id: overrides.vehicleId } } }
+        : {
+            vehicle: {
+              create: {
+                registrationNo: `KL-01-TS-${uid}`,
+                name: `Test Vehicle ${uid}`,
+                brand: "Tata",
+                model: "Ace",
+                type: "LCV",
+                fuelType: "DIESEL",
+                initialOdometer: 10000,
+                currentOdometer: 10000,
+                status: "ACTIVE",
+                mileageMethod: "AUTO",
+                requireOdometerPhoto: false,
+              },
+            },
+          }),
+      ...(overrides.driverId !== undefined
+        ? { driver: { connect: { id: overrides.driverId } } }
+        : {
+            driver: {
+              create: {
+                loginId: `user-${uid.toLowerCase()}`,
+                name: `Test User ${uid}`,
+                role: "DRIVER",
+                passwordHash: "argon2id-test-hash",
+                isActive: true,
+                mustChangePassword: false,
+              },
+            },
+          }),
       startKm: overrides.startKm ?? 10000,
       endKm: overrides.endKm === undefined ? null : overrides.endKm,
       distanceKm: overrides.distanceKm === undefined ? null : overrides.distanceKm,
@@ -125,7 +155,7 @@ export async function createTrip(
       endedAt: overrides.endedAt === undefined ? null : overrides.endedAt,
       status: overrides.status ?? "ACTIVE",
       closureType: overrides.closureType === undefined ? null : overrides.closureType,
-      closedById: overrides.closedById === undefined ? null : overrides.closedById,
+      ...(overrides.closedById ? { closedBy: { connect: { id: overrides.closedById } } } : {}),
       closureReason: overrides.closureReason === undefined ? null : overrides.closureReason,
       endKmSource: overrides.endKmSource === undefined ? null : overrides.endKmSource,
       isVerified: overrides.isVerified ?? false,
@@ -133,7 +163,9 @@ export async function createTrip(
       reviewStatus: overrides.reviewStatus ?? "NONE",
       reviewReason: overrides.reviewReason === undefined ? null : overrides.reviewReason,
       reviewNote: overrides.reviewNote === undefined ? null : overrides.reviewNote,
-      reviewedById: overrides.reviewedById === undefined ? null : overrides.reviewedById,
+      ...(overrides.reviewedById
+        ? { reviewedBy: { connect: { id: overrides.reviewedById } } }
+        : {}),
       reviewedAt: overrides.reviewedAt === undefined ? null : overrides.reviewedAt,
       destination: overrides.destination === undefined ? null : overrides.destination,
     },

@@ -13,6 +13,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:db": "vitest run --project db",
+    "test:stress": "vitest run --config vitest.stress.config.ts",
     "db:migrate": "pnpm --filter @vkm/db run migrate:dev",
     "db:seed": "pnpm --filter @vkm/db run seed",
     "db:reset": "pnpm --filter @vkm/db run reset",

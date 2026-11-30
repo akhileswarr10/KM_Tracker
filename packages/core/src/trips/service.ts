@@ -91,14 +91,20 @@ export async function startTrip(
   const startedAt = deps.now ?? new Date();
 
   try {
-    return await prisma.$transaction(async (tx) => {
-      // TR-9: Lock the vehicle row first inside the transaction
-      const locked = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM "Vehicle" WHERE id = ${input.vehicleId} FOR UPDATE
-      `;
-      if (locked.length === 0) {
-        throw new AppError("NOT_FOUND", "Vehicle not found");
-      }
+    return await prisma.$transaction(
+      async (tx) => {
+        // TR-9: Lock the vehicle row first inside the transaction
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM "Vehicle" WHERE id = ${input.vehicleId} FOR UPDATE
+        `;
+        if (locked.length === 0) {
+          throw new AppError("NOT_FOUND", "Vehicle not found");
+        }
+
+        // Lock the driver row so parallel startTrip calls for the same driver serialize cleanly
+        await tx.$queryRaw`
+          SELECT id FROM "User" WHERE id = ${ctx.user.id} FOR UPDATE
+        `;
 
       const vehicle = await tx.vehicle.findUnique({ where: { id: input.vehicleId } });
       if (!vehicle) {
@@ -170,8 +176,10 @@ export async function startTrip(
         requestId: ctx.requestId,
       });
 
-      return trip;
-    });
+        return trip;
+      },
+      { maxWait: 30_000, timeout: 45_000 },
+    );
   } catch (err) {
     mapTripUniqueViolation(err);
   }
@@ -194,7 +202,8 @@ export async function endTrip(
   const endedAt = deps.now ?? new Date();
   const config = getConfig();
 
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction(
+    async (tx) => {
     const initialTrip = await tx.trip.findUnique({ where: { id: tripId } });
     if (!initialTrip || initialTrip.voidedAt !== null) {
       throw new AppError("NOT_FOUND", "Trip not found");
@@ -301,6 +310,8 @@ export async function endTrip(
       requestId: ctx.requestId,
     });
 
-    return closed;
-  });
+      return closed;
+    },
+    { maxWait: 20_000, timeout: 30_000 },
+  );
 }

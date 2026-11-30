@@ -50,6 +50,12 @@ export function resolveBaseDatabaseUrl(): string {
 function withSchemaParam(baseUrl: string, schemaName: string): string {
   const parsed = new URL(baseUrl);
   parsed.searchParams.set("schema", schemaName);
+  if (!parsed.searchParams.has("connect_timeout")) {
+    parsed.searchParams.set("connect_timeout", "10");
+  }
+  if (!parsed.searchParams.has("pool_timeout")) {
+    parsed.searchParams.set("pool_timeout", "20");
+  }
   return parsed.toString();
 }
 
