@@ -230,6 +230,7 @@ export async function resolveSession(
       loginId: session.user.loginId,
       name: session.user.name,
       role: session.user.role,
+      phone: session.user.phone,
       isActive: session.user.isActive,
       mustChangePassword: session.user.mustChangePassword,
     },

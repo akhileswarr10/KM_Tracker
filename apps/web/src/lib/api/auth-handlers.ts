@@ -111,6 +111,7 @@ export function createMeHandler(prisma?: PrismaClient) {
             id: user!.id,
             loginId: user!.loginId,
             name: user!.name,
+            phone: user!.phone ?? null,
           },
           role: user!.role,
           mustChangePassword: user!.mustChangePassword,

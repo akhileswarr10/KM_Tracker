@@ -6,6 +6,7 @@ export interface AuthenticatedUser {
   loginId: string;
   name: string;
   role: Role;
+  phone?: string | null;
   isActive: boolean;
   mustChangePassword: boolean;
 }
