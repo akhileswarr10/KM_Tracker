@@ -1,14 +1,27 @@
 import {
   AppError,
+  bulkConfirmReviews,
+  correctTrip,
   endTrip,
   getActiveTrip,
+  getReviewQueue,
   getTripById,
   listTrips,
+  resolveTripReview,
   startTrip,
+  voidTrip,
   type ServiceContext,
 } from "@vkm/core";
 import type { PrismaClient } from "@vkm/db";
-import { endTripSchema, listTripsQuerySchema, startTripSchema } from "@vkm/validators";
+import {
+  bulkConfirmReviewsSchema,
+  correctTripSchema,
+  endTripSchema,
+  listTripsQuerySchema,
+  resolveReviewSchema,
+  startTripSchema,
+  voidTripSchema,
+} from "@vkm/validators";
 import { withApi } from "./with-api";
 
 function toServiceCtx(ctx: {
@@ -123,6 +136,112 @@ export function createEndTripHandler(prisma?: PrismaClient) {
         endKm: body.endKm,
       });
       return { data: closed };
+    },
+  );
+}
+
+export function createReviewQueueHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId }) => {
+      const result = await getReviewQueue(db, toServiceCtx({ user, sessionId, requestId }));
+      return { data: result };
+    },
+  );
+}
+
+export function createBulkConfirmReviewsHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      bodySchema: bulkConfirmReviewsSchema,
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, body }) => {
+      const result = await bulkConfirmReviews(db, toServiceCtx({ user, sessionId, requestId }), {
+        tripIds: body.tripIds,
+        note: body.note,
+      });
+      return { data: result };
+    },
+  );
+}
+
+export function createResolveReviewHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      bodySchema: resolveReviewSchema,
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params, body }) => {
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      const resolved = await resolveTripReview(
+        db,
+        toServiceCtx({ user, sessionId, requestId }),
+        id,
+        {
+          endKm: body.endKm,
+          note: body.note,
+          overrideBound: body.overrideBound,
+          acknowledgeUnresolved: body.acknowledgeUnresolved,
+        },
+      );
+      return { data: resolved };
+    },
+  );
+}
+
+export function createCorrectTripHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      bodySchema: correctTripSchema,
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params, body }) => {
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      const corrected = await correctTrip(
+        db,
+        toServiceCtx({ user, sessionId, requestId }),
+        id,
+        {
+          startKm: body.startKm,
+          endKm: body.endKm,
+          destination: body.destination,
+          reason: body.reason,
+        },
+      );
+      return { data: corrected };
+    },
+  );
+}
+
+export function createVoidTripHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      bodySchema: voidTripSchema,
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params, body }) => {
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      const voided = await voidTrip(db, toServiceCtx({ user, sessionId, requestId }), id, {
+        reason: body.reason,
+      });
+      return { data: voided };
     },
   );
 }

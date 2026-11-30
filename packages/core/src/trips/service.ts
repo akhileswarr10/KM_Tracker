@@ -12,7 +12,12 @@ import { audit } from "../audit";
 import { requireAdmin, requireAuth, type ServiceContext } from "../auth";
 import { getConfig } from "../config";
 import { AppError } from "../errors";
-import { applyUpperBoundCL7, assertVehicleReadingAllowed } from "../odometer";
+import {
+  applyUpperBoundCL7,
+  assertVehicleReadingAllowed,
+  loadVehicleTimeline,
+  type TimelineEvent,
+} from "../odometer";
 
 export interface StartTripInput {
   vehicleId: string;
@@ -41,9 +46,34 @@ export interface AdminCloseTripInput {
 }
 
 export interface ResolveTripReviewInput {
-  endKm: number;
+  endKm?: number | null | undefined;
   note: string;
   overrideBound?: boolean | undefined;
+  acknowledgeUnresolved?: boolean | undefined;
+}
+
+export interface BulkConfirmReviewsInput {
+  tripIds?: readonly string[] | undefined;
+  note?: string | undefined;
+}
+
+export interface ReviewQueueItem extends TripWithRelations {
+  boundSource: {
+    source: TimelineEvent["source"];
+    at: Date;
+    km: number;
+  } | null;
+  nearbyReadings: TimelineEvent[];
+  bulkEligible: boolean;
+}
+
+export interface ReviewQueueResult {
+  items: ReviewQueueItem[];
+  bulkSummary: {
+    count: number;
+    totalKm: number;
+    tripIds: string[];
+  };
 }
 
 export interface CorrectTripInput {
@@ -823,6 +853,38 @@ export async function resolveTripReview(
         throw new AppError("VALIDATION_FAILED", "This trip does not have a pending review");
       }
 
+      if (input.acknowledgeUnresolved) {
+        const acknowledged = await tx.trip.update({
+          where: { id: trip.id },
+          data: {
+            endKm: null,
+            distanceKm: null,
+            isVerified: false,
+            reviewStatus: "RESOLVED",
+            reviewNote: note,
+            reviewedById: ctx.user.id,
+            reviewedAt: now,
+          },
+        });
+
+        await audit.record(tx, {
+          actorId: ctx.user.id,
+          action: "TRIP_REVIEW_RESOLVED",
+          entityType: "Trip",
+          entityId: acknowledged.id,
+          before: toTripAuditSnapshot(trip),
+          after: toTripAuditSnapshot(acknowledged),
+          reason: note,
+          requestId: ctx.requestId,
+        });
+
+        return acknowledged;
+      }
+
+      if (input.endKm === null || input.endKm === undefined) {
+        throw new AppError("VALIDATION_FAILED", "Enter an end reading or mark unresolved");
+      }
+
       if (!Number.isInteger(input.endKm) || input.endKm < trip.startKm) {
         throw new AppError(
           "ODOMETER_TOO_LOW",
@@ -1080,4 +1142,174 @@ export function summarizeTripBuckets(
     unresolvedUpperBoundKm,
     unresolvedTripsWithNoBound,
   };
+}
+
+/**
+ * List PENDING review trips with driver, vehicle, upper bound provenance,
+ * nearby timeline readings (fuel, maintenance, handover, trip starts), and bulk-confirm eligibility.
+ */
+export async function getReviewQueue(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+): Promise<ReviewQueueResult> {
+  requireAdmin(ctx);
+
+  const config = getConfig();
+  const pendingTrips = await prisma.trip.findMany({
+    where: {
+      reviewStatus: "PENDING",
+      voidedAt: null,
+    },
+    include: TRIP_RELATIONS_INCLUDE,
+    orderBy: { startedAt: "asc" },
+  });
+
+  const vehicleIds = Array.from(new Set(pendingTrips.map((t) => t.vehicleId)));
+  const timelineByVehicle = new Map<string, TimelineEvent[]>();
+  await Promise.all(
+    vehicleIds.map(async (vehicleId) => {
+      timelineByVehicle.set(vehicleId, await loadVehicleTimeline(prisma, vehicleId));
+    }),
+  );
+
+  const items: ReviewQueueItem[] = [];
+  const bulkTripIds: string[] = [];
+  let bulkTotalKm = 0;
+
+  for (const trip of pendingTrips) {
+    const events = timelineByVehicle.get(trip.vehicleId) ?? [];
+    const upperKm = trip.endKmUpperBound;
+
+    const boundEvent =
+      upperKm !== null
+        ? events.find(
+            (ev) =>
+              ev.entityId !== trip.id &&
+              ev.at.getTime() >= trip.startedAt.getTime() &&
+              ev.km === upperKm,
+          ) ?? null
+        : null;
+
+    const nearbyReadings = events
+      .filter(
+        (ev) =>
+          ev.entityId !== trip.id &&
+          ev.at.getTime() >= trip.startedAt.getTime() &&
+          ev.km >= trip.startKm &&
+          (upperKm === null || ev.km <= upperKm),
+      )
+      .slice(0, 20);
+
+    const distance = trip.distanceKm ?? (trip.endKm !== null ? trip.endKm - trip.startKm : null);
+    const bulkEligible =
+      trip.endKm !== null &&
+      upperKm !== null &&
+      trip.endKm === upperKm &&
+      distance !== null &&
+      distance < config.ANOMALY_TRIP_KM;
+
+    if (bulkEligible && distance !== null) {
+      bulkTripIds.push(trip.id);
+      bulkTotalKm += distance;
+    }
+
+    items.push({
+      ...trip,
+      boundSource: boundEvent
+        ? { source: boundEvent.source, at: boundEvent.at, km: boundEvent.km }
+        : null,
+      nearbyReadings,
+      bulkEligible,
+    });
+  }
+
+  return {
+    items,
+    bulkSummary: {
+      count: bulkTripIds.length,
+      totalKm: bulkTotalKm,
+      tripIds: bulkTripIds,
+    },
+  };
+}
+
+/**
+ * Bulk-confirm pending trips whose endKm equals endKmUpperBound and distance < ANOMALY_TRIP_KM.
+ */
+export async function bulkConfirmReviews(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  input: BulkConfirmReviewsInput = {},
+  deps: TripClockDeps = {},
+): Promise<{ confirmedCount: number; totalKm: number; tripIds: string[] }> {
+  requireAdmin(ctx);
+
+  const config = getConfig();
+  const now = deps.now ?? new Date();
+  const note = input.note?.trim() || "Bulk confirmed within upper bound";
+
+  return prisma.$transaction(
+    async (tx) => {
+      const candidates = await tx.trip.findMany({
+        where: {
+          reviewStatus: "PENDING",
+          status: "CLOSED",
+          voidedAt: null,
+          ...(input.tripIds && input.tripIds.length > 0
+            ? { id: { in: [...input.tripIds] } }
+            : {}),
+        },
+        orderBy: { startedAt: "asc" },
+      });
+
+      const confirmedIds: string[] = [];
+      let totalKm = 0;
+
+      for (const trip of candidates) {
+        if (trip.endKm === null || trip.endKmUpperBound === null) {
+          continue;
+        }
+        if (trip.endKm !== trip.endKmUpperBound) {
+          continue;
+        }
+        const dist = trip.distanceKm ?? trip.endKm - trip.startKm;
+        if (dist >= config.ANOMALY_TRIP_KM) {
+          continue;
+        }
+
+        const updated = await tx.trip.update({
+          where: { id: trip.id },
+          data: {
+            distanceKm: dist,
+            isVerified: true,
+            reviewStatus: "RESOLVED",
+            reviewNote: note,
+            reviewedById: ctx.user.id,
+            reviewedAt: now,
+          },
+        });
+
+        await audit.record(tx, {
+          actorId: ctx.user.id,
+          action: "TRIP_REVIEW_RESOLVED",
+          entityType: "Trip",
+          entityId: updated.id,
+          before: toTripAuditSnapshot(trip),
+          after: toTripAuditSnapshot(updated),
+          reason: note,
+          requestId: ctx.requestId,
+        });
+
+        confirmedIds.push(updated.id);
+        totalKm += dist;
+      }
+
+      return {
+        confirmedCount: confirmedIds.length,
+        totalKm,
+        tripIds: confirmedIds,
+      };
+    },
+    { maxWait: 30_000, timeout: 45_000 },
+  );
 }

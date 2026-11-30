@@ -58,6 +58,43 @@ export const endTripSchema = z.object({
 export type EndTripRequest = z.input<typeof endTripSchema>;
 export type ParsedEndTripRequest = z.output<typeof endTripSchema>;
 
+export const resolveReviewSchema = z.object({
+  endKm: z.coerce
+    .number({ invalid_type_error: "Enter a whole number for odometer" })
+    .int("Odometer reading must be a whole number")
+    .min(0, "Odometer reading cannot be negative")
+    .nullable()
+    .optional(),
+  note: z.string().trim().min(1, "Enter a review note"),
+  overrideBound: z.boolean().optional(),
+  acknowledgeUnresolved: z.boolean().optional(),
+});
+
+export type ResolveReviewRequest = z.input<typeof resolveReviewSchema>;
+export type ParsedResolveReviewRequest = z.output<typeof resolveReviewSchema>;
+
+export const correctTripSchema = z.object({
+  startKm: z.coerce.number().int().min(0).optional(),
+  endKm: z.coerce.number().int().min(0).nullable().optional(),
+  destination: z.string().trim().max(200).nullable().optional(),
+  reason: z.string().trim().min(1, "Enter a reason for this correction"),
+});
+
+export type CorrectTripRequest = z.input<typeof correctTripSchema>;
+
+export const voidTripSchema = z.object({
+  reason: z.string().trim().min(1, "Enter a reason for voiding this trip"),
+});
+
+export type VoidTripRequest = z.input<typeof voidTripSchema>;
+
+export const bulkConfirmReviewsSchema = z.object({
+  tripIds: z.array(z.string().uuid()).min(1).optional(),
+  note: z.string().trim().min(1).default("Bulk confirmed within upper bound"),
+});
+
+export type BulkConfirmReviewsRequest = z.input<typeof bulkConfirmReviewsSchema>;
+
 export const listTripsQuerySchema = z.object({
   vehicleId: z.string().uuid().optional(),
   driverId: z.string().uuid().optional(),
