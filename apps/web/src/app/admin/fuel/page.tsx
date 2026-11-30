@@ -1,10 +1,10 @@
 import { AdminShell } from "@/components/shells/admin-shell";
-import { AdminExpensesClient } from "./admin-expenses-client";
+import { AdminFuelAndExpensesClient } from "./admin-fuel-records-client";
 
 export default function AdminFuelPage() {
   return (
     <AdminShell title="Fuel and expenses" activeNav="fuel">
-      <AdminExpensesClient />
+      <AdminFuelAndExpensesClient />
     </AdminShell>
   );
 }

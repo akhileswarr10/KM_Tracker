@@ -3,3 +3,4 @@ export * from "./vehicle";
 export * from "./user";
 export * from "./trip";
 export * from "./expense";
+export * from "./fuel";

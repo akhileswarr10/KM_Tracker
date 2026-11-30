@@ -9,3 +9,4 @@ export * from "./users";
 export * from "./odometer";
 export * from "./trips";
 export * from "./expenses";
+export * from "./fuel";

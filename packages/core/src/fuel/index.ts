@@ -1,0 +1,15 @@
+export {
+  createFuelRecord,
+  updateFuelRecord,
+  voidFuelRecord,
+  listFuelRecords,
+  resolveFuelQuantities,
+  type CreateFuelInput,
+  type UpdateFuelInput,
+  type VoidFuelInput,
+  type ListFuelInput,
+  type FuelClockDeps,
+  type ResolvedFuelQuantities,
+  type SerializedFuelRecord,
+  type FuelWithRelations,
+} from "./service";
