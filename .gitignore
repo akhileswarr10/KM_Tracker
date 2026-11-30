@@ -45,3 +45,11 @@ prompts/
 docs/
 *.md
 !README.md
+
+# Agent / lock-kit tooling (local only)
+.claude/
+.githooks/
+locks/
+scripts/
+.github/CODEOWNERS
+.github/workflows/lock-guard.yml
