@@ -1,9 +1,17 @@
-import { Prisma, type PrismaClient, type ReviewReason, type ReviewStatus, type Trip } from "@vkm/db";
+import {
+  Prisma,
+  type ClosureType,
+  type EndKmSource,
+  type PrismaClient,
+  type ReviewReason,
+  type ReviewStatus,
+  type Trip,
+} from "@vkm/db";
 import { audit } from "../audit";
-import { requireAuth, type ServiceContext } from "../auth";
+import { requireAdmin, requireAuth, type ServiceContext } from "../auth";
 import { getConfig } from "../config";
 import { AppError } from "../errors";
-import { assertVehicleReadingAllowed } from "../odometer";
+import { applyUpperBoundCL7, assertVehicleReadingAllowed } from "../odometer";
 
 export interface StartTripInput {
   vehicleId: string;
@@ -17,6 +25,38 @@ export interface EndTripInput {
 
 export interface TripClockDeps {
   now?: Date;
+}
+
+export interface AdminCloseTripInput {
+  endKm: number;
+  kind: "ESTIMATE" | "CONFIRMED";
+  reason: string;
+  overrideBound?: boolean | undefined;
+}
+
+export interface ResolveTripReviewInput {
+  endKm: number;
+  note: string;
+  overrideBound?: boolean | undefined;
+}
+
+export interface CorrectTripInput {
+  startKm?: number | undefined;
+  endKm?: number | null | undefined;
+  destination?: string | null | undefined;
+  reason: string;
+}
+
+export interface VoidTripInput {
+  reason: string;
+}
+
+export interface TripBucketsSummary {
+  verifiedKm: number;
+  unverifiedKm: number;
+  unresolvedCount: number;
+  unresolvedUpperBoundKm: number;
+  unresolvedTripsWithNoBound: number;
 }
 
 export interface ListTripsServiceInput {
@@ -43,29 +83,6 @@ export interface TripWithRelations extends Trip {
     name: string;
     loginId: string;
   };
-}
-
-/**
- * CL-7: When any later reading for the vehicle is stored, every closed trip of that vehicle
- * with a null endKmUpperBound and startKm <= readingKm gets endKmUpperBound = readingKm.
- */
-export async function applyUpperBoundCL7(
-  tx: Prisma.TransactionClient,
-  vehicleId: string,
-  readingKm: number,
-): Promise<void> {
-  await tx.trip.updateMany({
-    where: {
-      vehicleId,
-      status: "CLOSED",
-      voidedAt: null,
-      endKmUpperBound: null,
-      startKm: { lte: readingKm },
-    },
-    data: {
-      endKmUpperBound: readingKm,
-    },
-  });
 }
 
 function mapTripUniqueViolation(err: unknown): never {
@@ -258,25 +275,25 @@ export async function endTrip(
       throw new AppError("TRIP_NOT_ACTIVE", "This trip is already closed");
     }
 
-    // CL-2: Stale trip (> STALE_TRIP_HOURS) must use the late-close path
+    // CL-1 vs CL-2: choose live or late closure automatically from trip age
     const ageHours = (endedAt.getTime() - trip.startedAt.getTime()) / (60 * 60 * 1000);
-    if (ageHours > config.STALE_TRIP_HOURS) {
-      throw new AppError(
-        "VALIDATION_FAILED",
-        `Trip has been open for more than ${config.STALE_TRIP_HOURS} hours; use late closure`,
-        {
-          reason: "STALE_TRIP_USE_LATE_CLOSE",
-          staleHours: config.STALE_TRIP_HOURS,
-        },
-      );
-    }
+    const isLate = ageHours > config.STALE_TRIP_HOURS;
 
-    // TR-4: endKm >= startKm and OD-2 timeline check
+    // TR-4: endKm >= startKm
     if (!Number.isInteger(input.endKm) || input.endKm < trip.startKm) {
       throw new AppError(
         "ODOMETER_TOO_LOW",
         `End reading (${input.endKm} km) cannot be lower than start reading (${trip.startKm} km)`,
         { minAllowedKm: trip.startKm },
+      );
+    }
+
+    // CL-6: In CL-2, reading must be <= endKmUpperBound when a bound exists; driver cannot override.
+    if (isLate && trip.endKmUpperBound !== null && input.endKm > trip.endKmUpperBound) {
+      throw new AppError(
+        "ODOMETER_OUT_OF_RANGE",
+        `End reading (${input.endKm} km) exceeds the upper bound (${trip.endKmUpperBound} km)`,
+        { minAllowedKm: trip.startKm, maxAllowedKm: trip.endKmUpperBound },
       );
     }
 
@@ -288,18 +305,35 @@ export async function endTrip(
 
     const distanceKm = input.endKm - trip.startKm;
 
-    // TR-6: Flag zero distance or large distance (> ANOMALY_TRIP_KM)
-    let reviewStatus: ReviewStatus = "NONE";
-    let reviewReason: ReviewReason | null = null;
-    if (distanceKm === 0) {
+    let closureType: ClosureType;
+    let endKmSource: EndKmSource;
+    let isVerified: boolean;
+    let reviewStatus: ReviewStatus;
+    let reviewReason: ReviewReason | null;
+
+    if (isLate) {
+      // CL-2: Late close -> DRIVER_LATE, isVerified false, PENDING (LATE_CLOSURE)
+      closureType = "DRIVER_LATE";
+      endKmSource = "DRIVER_LATE";
+      isVerified = false;
       reviewStatus = "PENDING";
-      reviewReason = "ZERO_DISTANCE";
-    } else if (distanceKm > config.ANOMALY_TRIP_KM) {
-      reviewStatus = "PENDING";
-      reviewReason = "LARGE_DISTANCE";
+      reviewReason = "LATE_CLOSURE";
+    } else {
+      // CL-1: Live close -> DRIVER_LIVE, isVerified true, NONE (or PENDING if TR-6 flagged)
+      closureType = "DRIVER_LIVE";
+      endKmSource = "DRIVER_LIVE";
+      isVerified = true;
+      reviewStatus = "NONE";
+      reviewReason = null;
+      if (distanceKm === 0) {
+        reviewStatus = "PENDING";
+        reviewReason = "ZERO_DISTANCE";
+      } else if (distanceKm > config.ANOMALY_TRIP_KM) {
+        reviewStatus = "PENDING";
+        reviewReason = "LARGE_DISTANCE";
+      }
     }
 
-    // CL-1: Live close sets DRIVER_LIVE, isVerified = true
     const closed = await tx.trip.update({
       where: { id: trip.id },
       data: {
@@ -308,9 +342,9 @@ export async function endTrip(
         distanceKm,
         endedAt,
         closedById: ctx.user.id,
-        closureType: "DRIVER_LIVE",
-        endKmSource: "DRIVER_LIVE",
-        isVerified: true,
+        closureType,
+        endKmSource,
+        isVerified,
         reviewStatus,
         reviewReason,
       },
@@ -332,7 +366,7 @@ export async function endTrip(
       entityId: closed.id,
       before: toTripAuditSnapshot(trip),
       after: toTripAuditSnapshot(closed),
-      reason: "DRIVER_LIVE",
+      reason: closureType,
       requestId: ctx.requestId,
     });
 
@@ -464,4 +498,493 @@ export async function getTripById(
   }
 
   return trip;
+}
+
+/**
+ * CL-3 / CL-9: "I don't remember" closure by the trip's driver.
+ * Closes the trip with endKm = null, endKmSource = UNKNOWN, review PENDING (UNKNOWN_END),
+ * freeing the vehicle immediately.
+ */
+export async function endTripUnknown(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  tripId: string,
+  deps: TripClockDeps = {},
+): Promise<Trip> {
+  requireAuth(ctx.user);
+
+  // TR-5: Server time is authoritative
+  const endedAt = deps.now ?? new Date();
+
+  return prisma.$transaction(
+    async (tx) => {
+      const initialTrip = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!initialTrip || initialTrip.voidedAt !== null) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+
+      // TR-9: Lock vehicle row first
+      await tx.$queryRaw`
+        SELECT id FROM "Vehicle" WHERE id = ${initialTrip.vehicleId} FOR UPDATE
+      `;
+
+      const trip = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!trip || trip.voidedAt !== null) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+
+      if (trip.driverId !== ctx.user.id) {
+        throw new AppError("FORBIDDEN", "Only the driver who started this trip can end it");
+      }
+      if (trip.status !== "ACTIVE") {
+        throw new AppError("TRIP_NOT_ACTIVE", "This trip is already closed");
+      }
+
+      const closed = await tx.trip.update({
+        where: { id: trip.id },
+        data: {
+          status: "CLOSED",
+          endKm: null,
+          distanceKm: null,
+          endedAt,
+          closedById: ctx.user.id,
+          closureType: "DRIVER_UNKNOWN",
+          endKmSource: "UNKNOWN",
+          isVerified: false,
+          reviewStatus: "PENDING",
+          reviewReason: "UNKNOWN_END",
+        },
+      });
+
+      await audit.record(tx, {
+        actorId: ctx.user.id,
+        action: "TRIP_CLOSED",
+        entityType: "Trip",
+        entityId: closed.id,
+        before: toTripAuditSnapshot(trip),
+        after: toTripAuditSnapshot(closed),
+        reason: "DRIVER_UNKNOWN",
+        requestId: ctx.requestId,
+      });
+
+      return closed;
+    },
+    { maxWait: 30_000, timeout: 45_000 },
+  );
+}
+
+/**
+ * CL-4 / CL-6: Admin close with mandatory reason and kind ESTIMATE or CONFIRMED.
+ * Out-of-bound readings require overrideBound = true.
+ */
+export async function adminCloseTrip(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  tripId: string,
+  input: AdminCloseTripInput,
+  deps: TripClockDeps = {},
+): Promise<Trip> {
+  requireAdmin(ctx);
+
+  const reason = input.reason.trim();
+  if (!reason) {
+    throw new AppError("REASON_REQUIRED", "A reason is required when closing a trip as admin");
+  }
+
+  const endedAt = deps.now ?? new Date();
+
+  return prisma.$transaction(
+    async (tx) => {
+      const initialTrip = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!initialTrip || initialTrip.voidedAt !== null) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+
+      await tx.$queryRaw`
+        SELECT id FROM "Vehicle" WHERE id = ${initialTrip.vehicleId} FOR UPDATE
+      `;
+
+      const [trip, vehicle] = await Promise.all([
+        tx.trip.findUnique({ where: { id: tripId } }),
+        tx.vehicle.findUnique({ where: { id: initialTrip.vehicleId } }),
+      ]);
+      if (!trip || trip.voidedAt !== null || !vehicle) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      if (trip.status !== "ACTIVE") {
+        throw new AppError("TRIP_NOT_ACTIVE", "This trip is already closed");
+      }
+
+      if (!Number.isInteger(input.endKm) || input.endKm < trip.startKm) {
+        throw new AppError(
+          "ODOMETER_TOO_LOW",
+          `End reading (${input.endKm} km) cannot be lower than start reading (${trip.startKm} km)`,
+          { minAllowedKm: trip.startKm },
+        );
+      }
+
+      // CL-6: Bound check with explicit admin override
+      if (
+        trip.endKmUpperBound !== null &&
+        input.endKm > trip.endKmUpperBound &&
+        !input.overrideBound
+      ) {
+        throw new AppError(
+          "ODOMETER_OUT_OF_RANGE",
+          `End reading (${input.endKm} km) exceeds the upper bound (${trip.endKmUpperBound} km); confirm override to proceed`,
+          {
+            minAllowedKm: trip.startKm,
+            maxAllowedKm: trip.endKmUpperBound,
+            requiresOverride: true,
+          },
+        );
+      }
+
+      const endKmSource: EndKmSource =
+        input.kind === "CONFIRMED" ? "ADMIN_CONFIRMED" : "ADMIN_ESTIMATE";
+      const isVerified = input.kind === "CONFIRMED";
+      const distanceKm = input.endKm - trip.startKm;
+
+      const closed = await tx.trip.update({
+        where: { id: trip.id },
+        data: {
+          status: "CLOSED",
+          endKm: input.endKm,
+          distanceKm,
+          endedAt,
+          closedById: ctx.user.id,
+          closureType: "ADMIN",
+          closureReason: reason,
+          endKmSource,
+          isVerified,
+          reviewStatus: "RESOLVED",
+          reviewedById: ctx.user.id,
+          reviewedAt: endedAt,
+        },
+      });
+
+      // OD-3: update vehicle.currentOdometer if this reading is higher
+      if (input.endKm > vehicle.currentOdometer) {
+        await tx.vehicle.update({
+          where: { id: vehicle.id },
+          data: { currentOdometer: input.endKm },
+        });
+      }
+
+      await audit.record(tx, {
+        actorId: ctx.user.id,
+        action: "TRIP_CLOSED",
+        entityType: "Trip",
+        entityId: closed.id,
+        before: toTripAuditSnapshot(trip),
+        after: toTripAuditSnapshot(closed),
+        reason,
+        requestId: ctx.requestId,
+      });
+
+      return closed;
+    },
+    { maxWait: 30_000, timeout: 45_000 },
+  );
+}
+
+/**
+ * CL-8 / TR-7: Admin review resolution. Sets endKm within [startKm, endKmUpperBound],
+ * marks isVerified = true and reviewStatus = RESOLVED, with a mandatory note.
+ */
+export async function resolveTripReview(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  tripId: string,
+  input: ResolveTripReviewInput,
+  deps: TripClockDeps = {},
+): Promise<Trip> {
+  requireAdmin(ctx);
+
+  const note = input.note.trim();
+  if (!note) {
+    throw new AppError("REASON_REQUIRED", "A note is required to resolve a trip review");
+  }
+
+  const now = deps.now ?? new Date();
+
+  return prisma.$transaction(
+    async (tx) => {
+      const initialTrip = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!initialTrip || initialTrip.voidedAt !== null) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+
+      await tx.$queryRaw`
+        SELECT id FROM "Vehicle" WHERE id = ${initialTrip.vehicleId} FOR UPDATE
+      `;
+
+      const [trip, vehicle] = await Promise.all([
+        tx.trip.findUnique({ where: { id: tripId } }),
+        tx.vehicle.findUnique({ where: { id: initialTrip.vehicleId } }),
+      ]);
+      if (!trip || trip.voidedAt !== null || !vehicle) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      if (trip.status !== "CLOSED" || trip.reviewStatus !== "PENDING") {
+        throw new AppError("VALIDATION_FAILED", "This trip does not have a pending review");
+      }
+
+      if (!Number.isInteger(input.endKm) || input.endKm < trip.startKm) {
+        throw new AppError(
+          "ODOMETER_TOO_LOW",
+          `End reading (${input.endKm} km) cannot be lower than start reading (${trip.startKm} km)`,
+          { minAllowedKm: trip.startKm },
+        );
+      }
+
+      if (
+        trip.endKmUpperBound !== null &&
+        input.endKm > trip.endKmUpperBound &&
+        !input.overrideBound
+      ) {
+        throw new AppError(
+          "ODOMETER_OUT_OF_RANGE",
+          `End reading (${input.endKm} km) exceeds the upper bound (${trip.endKmUpperBound} km)`,
+          {
+            minAllowedKm: trip.startKm,
+            maxAllowedKm: trip.endKmUpperBound,
+            requiresOverride: true,
+          },
+        );
+      }
+
+      const distanceKm = input.endKm - trip.startKm;
+
+      const resolved = await tx.trip.update({
+        where: { id: trip.id },
+        data: {
+          endKm: input.endKm,
+          distanceKm,
+          isVerified: true,
+          reviewStatus: "RESOLVED",
+          reviewNote: note,
+          reviewedById: ctx.user.id,
+          reviewedAt: now,
+        },
+      });
+
+      if (input.endKm > vehicle.currentOdometer) {
+        await tx.vehicle.update({
+          where: { id: vehicle.id },
+          data: { currentOdometer: input.endKm },
+        });
+      }
+
+      await audit.record(tx, {
+        actorId: ctx.user.id,
+        action: "TRIP_REVIEW_RESOLVED",
+        entityType: "Trip",
+        entityId: resolved.id,
+        before: toTripAuditSnapshot(trip),
+        after: toTripAuditSnapshot(resolved),
+        reason: note,
+        requestId: ctx.requestId,
+      });
+
+      return resolved;
+    },
+    { maxWait: 30_000, timeout: 45_000 },
+  );
+}
+
+/**
+ * TR-7: Admin correction of a closed trip with mandatory reason and audit row.
+ */
+export async function correctTrip(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  tripId: string,
+  input: CorrectTripInput,
+): Promise<Trip> {
+  requireAdmin(ctx);
+
+  const reason = input.reason.trim();
+  if (!reason) {
+    throw new AppError("REASON_REQUIRED", "A reason is required to correct a trip");
+  }
+
+  return prisma.$transaction(
+    async (tx) => {
+      const initialTrip = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!initialTrip || initialTrip.voidedAt !== null) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+
+      await tx.$queryRaw`
+        SELECT id FROM "Vehicle" WHERE id = ${initialTrip.vehicleId} FOR UPDATE
+      `;
+
+      const [trip, vehicle] = await Promise.all([
+        tx.trip.findUnique({ where: { id: tripId } }),
+        tx.vehicle.findUnique({ where: { id: initialTrip.vehicleId } }),
+      ]);
+      if (!trip || trip.voidedAt !== null || !vehicle) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      if (trip.status !== "CLOSED") {
+        throw new AppError("VALIDATION_FAILED", "Only closed trips can be corrected");
+      }
+
+      const nextStartKm = input.startKm ?? trip.startKm;
+      const nextEndKm = input.endKm !== undefined ? input.endKm : trip.endKm;
+
+      if (!Number.isInteger(nextStartKm) || nextStartKm < 0) {
+        throw new AppError("ODOMETER_TOO_LOW", "Start reading must be a non-negative integer");
+      }
+      if (nextEndKm !== null && (!Number.isInteger(nextEndKm) || nextEndKm < nextStartKm)) {
+        throw new AppError(
+          "ODOMETER_TOO_LOW",
+          `End reading (${nextEndKm} km) cannot be lower than start reading (${nextStartKm} km)`,
+          { minAllowedKm: nextStartKm },
+        );
+      }
+
+      const nextDistanceKm = nextEndKm !== null ? nextEndKm - nextStartKm : null;
+
+      const updated = await tx.trip.update({
+        where: { id: trip.id },
+        data: {
+          startKm: nextStartKm,
+          endKm: nextEndKm,
+          distanceKm: nextDistanceKm,
+          ...(input.destination !== undefined ? { destination: input.destination } : {}),
+        },
+      });
+
+      const highest = Math.max(nextStartKm, nextEndKm ?? 0);
+      if (highest > vehicle.currentOdometer) {
+        await tx.vehicle.update({
+          where: { id: vehicle.id },
+          data: { currentOdometer: highest },
+        });
+      }
+
+      await audit.record(tx, {
+        actorId: ctx.user.id,
+        action: "TRIP_CORRECTED",
+        entityType: "Trip",
+        entityId: updated.id,
+        before: toTripAuditSnapshot(trip),
+        after: toTripAuditSnapshot(updated),
+        reason,
+        requestId: ctx.requestId,
+      });
+
+      return updated;
+    },
+    { maxWait: 30_000, timeout: 45_000 },
+  );
+}
+
+/**
+ * TR-8: Admin void a trip with a mandatory reason (never hard-deleted).
+ * Voided trips are excluded from totals.
+ */
+export async function voidTrip(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  tripId: string,
+  input: VoidTripInput,
+  deps: TripClockDeps = {},
+): Promise<Trip> {
+  requireAdmin(ctx);
+
+  const reason = input.reason.trim();
+  if (!reason) {
+    throw new AppError("REASON_REQUIRED", "A reason is required to void a trip");
+  }
+
+  const now = deps.now ?? new Date();
+
+  return prisma.$transaction(
+    async (tx) => {
+      const initialTrip = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!initialTrip || initialTrip.voidedAt !== null) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+
+      await tx.$queryRaw`
+        SELECT id FROM "Vehicle" WHERE id = ${initialTrip.vehicleId} FOR UPDATE
+      `;
+
+      const trip = await tx.trip.findUnique({ where: { id: tripId } });
+      if (!trip || trip.voidedAt !== null) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+
+      const voided = await tx.trip.update({
+        where: { id: trip.id },
+        data: {
+          voidedAt: now,
+          voidedById: ctx.user.id,
+          voidReason: reason,
+          ...(trip.status === "ACTIVE" ? { status: "CLOSED", endedAt: now } : {}),
+        },
+      });
+
+      await audit.record(tx, {
+        actorId: ctx.user.id,
+        action: "TRIP_VOIDED",
+        entityType: "Trip",
+        entityId: voided.id,
+        before: toTripAuditSnapshot(trip),
+        after: toTripAuditSnapshot(voided),
+        reason,
+        requestId: ctx.requestId,
+      });
+
+      return voided;
+    },
+    { maxWait: 30_000, timeout: 45_000 },
+  );
+}
+
+/**
+ * CL-10 / TR-8: Compute verified, unverified, and unresolved distance buckets for a set of trips.
+ * Voided trips and unresolved (null distanceKm) trips are never added into verified/unverified totals.
+ */
+export function summarizeTripBuckets(
+  trips: ReadonlyArray<
+    Pick<Trip, "distanceKm" | "isVerified" | "endKmUpperBound" | "voidedAt">
+  >,
+): TripBucketsSummary {
+  let verifiedKm = 0;
+  let unverifiedKm = 0;
+  let unresolvedCount = 0;
+  let unresolvedUpperBoundKm = 0;
+  let unresolvedTripsWithNoBound = 0;
+
+  for (const trip of trips) {
+    if (trip.voidedAt !== null) {
+      continue;
+    }
+    if (trip.distanceKm === null) {
+      unresolvedCount += 1;
+      if (trip.endKmUpperBound !== null) {
+        unresolvedUpperBoundKm += trip.endKmUpperBound;
+      } else {
+        unresolvedTripsWithNoBound += 1;
+      }
+      continue;
+    }
+    if (trip.isVerified) {
+      verifiedKm += trip.distanceKm;
+    } else {
+      unverifiedKm += trip.distanceKm;
+    }
+  }
+
+  return {
+    verifiedKm,
+    unverifiedKm,
+    unresolvedCount,
+    unresolvedUpperBoundKm,
+    unresolvedTripsWithNoBound,
+  };
 }

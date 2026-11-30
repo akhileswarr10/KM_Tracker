@@ -115,10 +115,10 @@ export async function createTrip(
 
   return prisma.trip.create({
     data: {
-      ...(overrides.vehicleId !== undefined
-        ? { vehicle: { connect: { id: overrides.vehicleId } } }
-        : {
-            vehicle: {
+      vehicle:
+        overrides.vehicleId !== undefined
+          ? { connect: { id: overrides.vehicleId } }
+          : {
               create: {
                 registrationNo: `KL-01-TS-${uid}`,
                 name: `Test Vehicle ${uid}`,
@@ -133,11 +133,10 @@ export async function createTrip(
                 requireOdometerPhoto: false,
               },
             },
-          }),
-      ...(overrides.driverId !== undefined
-        ? { driver: { connect: { id: overrides.driverId } } }
-        : {
-            driver: {
+      driver:
+        overrides.driverId !== undefined
+          ? { connect: { id: overrides.driverId } }
+          : {
               create: {
                 loginId: `user-${uid.toLowerCase()}`,
                 name: `Test User ${uid}`,
@@ -147,27 +146,26 @@ export async function createTrip(
                 mustChangePassword: false,
               },
             },
-          }),
       startKm: overrides.startKm ?? 10000,
       endKm: overrides.endKm === undefined ? null : overrides.endKm,
       distanceKm: overrides.distanceKm === undefined ? null : overrides.distanceKm,
       startedAt: overrides.startedAt ?? new Date(),
-      endedAt: overrides.endedAt === undefined ? null : overrides.endedAt,
-      status: overrides.status ?? "ACTIVE",
-      closureType: overrides.closureType === undefined ? null : overrides.closureType,
+        endedAt: overrides.endedAt === undefined ? null : overrides.endedAt,
+          status: overrides.status ?? "ACTIVE",
+            closureType: overrides.closureType === undefined ? null : overrides.closureType,
       ...(overrides.closedById ? { closedBy: { connect: { id: overrides.closedById } } } : {}),
-      closureReason: overrides.closureReason === undefined ? null : overrides.closureReason,
-      endKmSource: overrides.endKmSource === undefined ? null : overrides.endKmSource,
+  closureReason: overrides.closureReason === undefined ? null : overrides.closureReason,
+    endKmSource: overrides.endKmSource === undefined ? null : overrides.endKmSource,
       isVerified: overrides.isVerified ?? false,
-      endKmUpperBound: overrides.endKmUpperBound === undefined ? null : overrides.endKmUpperBound,
-      reviewStatus: overrides.reviewStatus ?? "NONE",
-      reviewReason: overrides.reviewReason === undefined ? null : overrides.reviewReason,
-      reviewNote: overrides.reviewNote === undefined ? null : overrides.reviewNote,
+        endKmUpperBound: overrides.endKmUpperBound === undefined ? null : overrides.endKmUpperBound,
+          reviewStatus: overrides.reviewStatus ?? "NONE",
+            reviewReason: overrides.reviewReason === undefined ? null : overrides.reviewReason,
+              reviewNote: overrides.reviewNote === undefined ? null : overrides.reviewNote,
       ...(overrides.reviewedById
-        ? { reviewedBy: { connect: { id: overrides.reviewedById } } }
-        : {}),
-      reviewedAt: overrides.reviewedAt === undefined ? null : overrides.reviewedAt,
-      destination: overrides.destination === undefined ? null : overrides.destination,
+  ? { reviewedBy: { connect: { id: overrides.reviewedById } } }
+  : {}),
+  reviewedAt: overrides.reviewedAt === undefined ? null : overrides.reviewedAt,
+    destination: overrides.destination === undefined ? null : overrides.destination,
     },
   });
 }

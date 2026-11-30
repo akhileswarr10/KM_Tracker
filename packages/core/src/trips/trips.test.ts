@@ -233,7 +233,7 @@ describe("Trip domain service (real Postgres)", () => {
     expect(closedLarge.reviewReason).toBe("LARGE_DISTANCE");
   }, 15_000);
 
-  it("CL-2 rejects stale trips (> STALE_TRIP_HOURS) on live endTrip and directs to late-close path", async () => {
+  it("CL-2 automatically chooses late closure (DRIVER_LATE, isVerified false, PENDING) when trip exceeds STALE_TRIP_HOURS", async () => {
     const driver = await createUser(db.prisma, { role: "DRIVER" });
     const vehicle = await createVehicle(db.prisma, {
       initialOdometer: 1000,
@@ -252,11 +252,18 @@ describe("Trip domain service (real Postgres)", () => {
       { now: tStart },
     );
 
-    await expect(
-      endTrip(db.prisma, makeCtx(driver), trip.id, { endKm: 1050 }, { now: tStaleEnd }),
-    ).rejects.toMatchObject({
-      code: "VALIDATION_FAILED",
-      details: { reason: "STALE_TRIP_USE_LATE_CLOSE" },
-    });
+    const closed = await endTrip(
+      db.prisma,
+      makeCtx(driver),
+      trip.id,
+      { endKm: 1050 },
+      { now: tStaleEnd },
+    );
+    expect(closed.status).toBe("CLOSED");
+    expect(closed.closureType).toBe("DRIVER_LATE");
+    expect(closed.endKmSource).toBe("DRIVER_LATE");
+    expect(closed.isVerified).toBe(false);
+    expect(closed.reviewStatus).toBe("PENDING");
+    expect(closed.reviewReason).toBe("LATE_CLOSURE");
   }, 15_000);
 });

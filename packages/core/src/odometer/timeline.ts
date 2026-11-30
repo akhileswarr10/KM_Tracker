@@ -163,3 +163,28 @@ export async function assertVehicleReadingAllowed(
     ...(params.isNow !== undefined ? { isNow: params.isNow } : {}),
   });
 }
+
+/**
+ * CL-7: Shared helper called inside every transaction that stores a new odometer reading
+ * (trip start, fuel, maintenance, handover). Caps every earlier closed trip on the vehicle
+ * with null endKmUpperBound and startKm <= readingKm.
+ */
+export async function applyUpperBoundCL7(
+  tx: Prisma.TransactionClient,
+  vehicleId: string,
+  readingKm: number,
+): Promise<number> {
+  const result = await tx.trip.updateMany({
+    where: {
+      vehicleId,
+      status: "CLOSED",
+      voidedAt: null,
+      endKmUpperBound: null,
+      startKm: { lte: readingKm },
+    },
+    data: {
+      endKmUpperBound: readingKm,
+    },
+  });
+  return result.count;
+}
