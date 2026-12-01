@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { UnreadAlertsPill } from "@/components/notifications/unread-alerts-pill";
 
 export interface AdminShellProps {
   title?: string;
@@ -77,6 +78,7 @@ export function AdminShell({
                 >
                   <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{item.label}</span>
+                  {item.key === "alerts" && <UnreadAlertsPill />}
                 </Link>
               );
             })}

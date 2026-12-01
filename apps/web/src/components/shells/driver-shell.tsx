@@ -1,7 +1,8 @@
 import * as React from "react";
 import Link from "next/link";
-import { Compass, Fuel, AlertTriangle, User } from "lucide-react";
+import { Compass, Fuel, AlertTriangle, User, Bell } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { UnreadAlertsPill } from "@/components/notifications/unread-alerts-pill";
 
 export interface DriverShellProps {
   title?: string;
@@ -31,8 +32,16 @@ export function DriverShell({
             {title}
           </h1>
         </div>
-        <div className="text-13 text-slate">
-          {driverName}
+        <div className="flex items-center gap-3 text-13 text-slate">
+          <Link
+            href="/driver/notifications"
+            aria-label="Alerts"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-button px-2 py-1 text-ink hover:bg-chalk"
+          >
+            <Bell className="h-4 w-4" aria-hidden="true" />
+            <UnreadAlertsPill />
+          </Link>
+          <span>{driverName}</span>
         </div>
       </header>
 
