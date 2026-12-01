@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { VehicleForm } from "../vehicle-form";
+import { AdminHandoversClient } from "../../maintenance/admin-handovers-client";
 import { AdminMaintenanceClient } from "../../maintenance/admin-maintenance-client";
 import {
   formatDisplayDate,
@@ -361,6 +362,10 @@ export function VehicleDetailClient({ vehicleId }: VehicleDetailClientProps) {
 
         <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-5 lg:col-span-2">
           <AdminMaintenanceClient fixedVehicleId={vehicle.id} />
+        </section>
+
+        <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-5 lg:col-span-2">
+          <AdminHandoversClient fixedVehicleId={vehicle.id} />
         </section>
 
         <section className="flex flex-col gap-4 rounded-panel border border-rule bg-sheet p-5">

@@ -7,3 +7,4 @@ export * from "./fuel";
 export * from "./attachment";
 export * from "./report";
 export * from "./maintenance";
+export * from "./handover-issue";

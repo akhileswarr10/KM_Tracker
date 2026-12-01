@@ -636,6 +636,14 @@ export function DriverTripsClient() {
                 </div>
               )}
             </dl>
+            <div className="border-t border-rule pt-3">
+              <Link
+                href={`/driver/issues?vehicleId=${screen.trip.vehicleId}`}
+                className="text-14 font-medium text-signboard hover:underline"
+              >
+                Report a problem with this vehicle
+              </Link>
+            </div>
           </section>
           </div>
         )}
