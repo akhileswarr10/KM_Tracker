@@ -349,7 +349,7 @@ export async function createFuelRecord(
     });
 
     return serializeFuelRecord(fuel);
-  });
+  }, { maxWait: 15_000, timeout: 30_000 });
 }
 
 /**

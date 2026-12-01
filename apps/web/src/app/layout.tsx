@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Barlow, Barlow_Condensed } from "next/font/google";
 import "./globals.css";
 
@@ -21,11 +22,13 @@ export const metadata: Metadata = {
   description: "Track vehicle usage, trips and mileage",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // Read request headers so Next.js renders dynamically and applies the per-request CSP nonce.
+  await headers();
   return (
     <html lang="en" className={`${barlow.variable} ${barlowCondensed.variable}`}>
       <body className="min-h-screen bg-chalk text-ink font-sans antialiased tabular-nums">

@@ -21,6 +21,8 @@ out/
 # Test / coverage
 coverage/
 .nyc_output/
+test-results/
+playwright-report/
 
 # OS
 .DS_Store

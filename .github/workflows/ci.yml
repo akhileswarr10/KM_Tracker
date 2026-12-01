@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 2 * * *"
 
 jobs:
   check:
@@ -25,3 +27,98 @@ jobs:
 
       - name: Run lint, typecheck and tests
         run: pnpm check
+
+  e2e:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: vkm_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:password@localhost:5432/vkm_e2e
+      DIRECT_URL: postgresql://postgres:password@localhost:5432/vkm_e2e
+      APP_TIMEZONE: Asia/Kolkata
+      SESSION_SECRET: ci-session-secret-must-be-at-least-32-chars
+      CRON_SECRET: ci-cron-secret-must-be-at-least-16-chars
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_DIR: /tmp/vkm-uploads
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run database migrations
+        run: pnpm --filter @vkm/db exec prisma migrate deploy
+
+      - name: Build web app
+        run: pnpm build
+
+      - name: Run Playwright E2E tests
+        run: pnpm test:e2e
+
+  stress:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule'
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: vkm_stress
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:password@localhost:5432/vkm_stress
+      DIRECT_URL: postgresql://postgres:password@localhost:5432/vkm_stress
+      APP_TIMEZONE: Asia/Kolkata
+      SESSION_SECRET: ci-session-secret-must-be-at-least-32-chars
+      CRON_SECRET: ci-cron-secret-must-be-at-least-16-chars
+      STORAGE_DRIVER: local
+      STORAGE_LOCAL_DIR: /tmp/vkm-uploads
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run concurrency stress test
+        run: pnpm test:stress

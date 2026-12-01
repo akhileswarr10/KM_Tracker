@@ -18,7 +18,10 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/(.*)",
-        headers: buildSecurityHeaders(process.env.NODE_ENV === "production"),
+        // Per-request nonce CSP is applied in src/middleware.ts
+        headers: buildSecurityHeaders(process.env.NODE_ENV === "production", {
+          includeCsp: false,
+        }),
       },
     ];
   },

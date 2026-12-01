@@ -14,20 +14,22 @@
     "test": "vitest run",
     "test:db": "vitest run --project db",
     "test:stress": "vitest run --config vitest.stress.config.ts",
+    "test:e2e": "playwright test",
     "db:migrate": "pnpm --filter @vkm/db run migrate:dev",
     "db:seed": "pnpm --filter @vkm/db run seed",
     "db:reset": "pnpm --filter @vkm/db run reset",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },
   "devDependencies": {
-    "vitest": "^3.2.0",
-    "@vitest/coverage-v8": "^3.2.0",
-    "typescript": "^5.8.0",
-    "eslint": "^9.28.0",
-    "@eslint/js": "^9.28.0",
     "@eslint/eslintrc": "^3.3.0",
-    "typescript-eslint": "^8.33.0",
+    "@eslint/js": "^9.28.0",
+    "@playwright/test": "^1.65.1",
+    "@vitest/coverage-v8": "^3.2.0",
+    "eslint": "^9.28.0",
     "prettier": "^3.5.0",
-    "tsx": "^4.19.0"
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.33.0",
+    "vitest": "^3.2.0"
   }
 }
