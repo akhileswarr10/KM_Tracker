@@ -10,10 +10,12 @@ try {
 }
 
 const nextConfig: NextConfig = {
+  // Trace hoisted workspace dependencies from the monorepo root for serverless builds
+  outputFileTracingRoot: path.join(__dirname, "../../"),
   // Transpile local workspace packages so their TS source is used directly
   transpilePackages: ["@vkm/core", "@vkm/db", "@vkm/validators", "@vkm/tokens"],
-  // Keep native binary addons out of Webpack/client bundles
-  serverExternalPackages: ["@node-rs/argon2", "@prisma/client"],
+  // Keep native binary addons and worker-based loggers out of Webpack/client bundles
+  serverExternalPackages: ["@node-rs/argon2", "@prisma/client", "pino"],
   async headers() {
     return [
       {

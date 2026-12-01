@@ -124,9 +124,9 @@ export function withApi<TSchema extends z.ZodTypeAny | undefined = undefined>(
     const requestId =
       incomingRequestId && incomingRequestId.length <= 64 ? incomingRequestId : randomUUID();
     const logger = createLogger({ requestId });
-    const prisma = options.prisma ?? getPrismaClient();
 
     try {
+      const prisma = options.prisma ?? getPrismaClient();
       const bearerToken = extractBearerToken(request);
       const cookieToken = request.cookies.get(SESSION_COOKIE_NAME)?.value ?? null;
 
