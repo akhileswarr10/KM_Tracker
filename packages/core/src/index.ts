@@ -16,3 +16,4 @@ export * from "./storage";
 export * from "./attachments";
 export * from "./reports";
 export * from "./exports";
+export * from "./maintenance";
