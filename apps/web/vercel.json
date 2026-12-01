@@ -4,7 +4,7 @@
   "crons": [
     {
       "path": "/api/v1/internal/cron/alerts",
-      "schedule": "0 * * * *"
+      "schedule": "0 0 * * *"
     }
   ]
 }
