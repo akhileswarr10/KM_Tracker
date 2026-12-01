@@ -14,3 +14,4 @@ export * from "./fuel";
 export * from "./mileage";
 export * from "./storage";
 export * from "./attachments";
+export * from "./reports";
