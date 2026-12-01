@@ -19,3 +19,4 @@ export * from "./exports";
 export * from "./maintenance";
 export * from "./handovers";
 export * from "./issues";
+export * from "./dashboard";
