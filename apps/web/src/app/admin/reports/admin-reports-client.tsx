@@ -38,6 +38,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { exportReportPdf } from "@/lib/export-report-pdf";
 import { formatInr } from "@/lib/format-money";
 
 function formatIstDate(date: Date): string {
@@ -165,6 +166,100 @@ export function AdminReportsClient() {
     setTo(today);
   }
 
+  function handleExportPdf() {
+    if (tab === "vehicles" && vehicleReport) {
+      exportReportPdf({
+        title: "Vehicle Distance & Expense Report",
+        filename: "vehicle-report.pdf",
+        from,
+        to,
+        buckets: vehicleReport.totals,
+        headers: ["Vehicle", "Trips", "Verified km", "Unverified km", "Unresolved", "Expenses"],
+        rows: vehicleReport.rows.map((r) => [
+          `${r.registrationNo} (${r.name})`,
+          r.tripCount,
+          r.verifiedKm,
+          r.unverifiedKm,
+          formatUnresolved(r.unresolvedCount, r.unresolvedUpperBoundKm),
+          formatInr(r.expenseTotal),
+        ]),
+        totalsRow: [
+          "Totals",
+          vehicleReport.totals.tripCount,
+          vehicleReport.totals.verifiedKm,
+          vehicleReport.totals.unverifiedKm,
+          formatUnresolved(
+            vehicleReport.totals.unresolvedCount,
+            vehicleReport.totals.unresolvedUpperBoundKm,
+          ),
+          formatInr(vehicleReport.totals.expenseTotal),
+        ],
+      });
+    } else if (tab === "drivers" && driverReport) {
+      exportReportPdf({
+        title: "Driver Distance Report",
+        filename: "driver-report.pdf",
+        from,
+        to,
+        buckets: driverReport.totals,
+        headers: ["Driver", "Trips", "Verified km", "Unverified km", "Unresolved"],
+        rows: driverReport.rows.map((r) => [
+          r.driverName,
+          r.tripCount,
+          r.verifiedKm,
+          r.unverifiedKm,
+          formatUnresolved(r.unresolvedCount, r.unresolvedUpperBoundKm),
+        ]),
+        totalsRow: [
+          "Totals",
+          driverReport.totals.tripCount,
+          driverReport.totals.verifiedKm,
+          driverReport.totals.unverifiedKm,
+          formatUnresolved(
+            driverReport.totals.unresolvedCount,
+            driverReport.totals.unresolvedUpperBoundKm,
+          ),
+        ],
+      });
+    } else if (tab === "daily" && dailyReport) {
+      exportReportPdf({
+        title: `Period Distance Report (${dailyGroupBy})`,
+        filename: `period-report-${dailyGroupBy}.pdf`,
+        from,
+        to,
+        buckets: dailyReport.totals,
+        headers: ["Period", "Trips", "Verified km", "Unverified km", "Unresolved"],
+        rows: dailyReport.rows.map((r) => [
+          r.period,
+          r.tripCount,
+          r.verifiedKm,
+          r.unverifiedKm,
+          formatUnresolved(r.unresolvedCount, r.unresolvedUpperBoundKm),
+        ]),
+        totalsRow: [
+          "Totals",
+          dailyReport.totals.tripCount,
+          dailyReport.totals.verifiedKm,
+          dailyReport.totals.unverifiedKm,
+          formatUnresolved(
+            dailyReport.totals.unresolvedCount,
+            dailyReport.totals.unresolvedUpperBoundKm,
+          ),
+        ],
+      });
+    } else if (tab === "expenses" && expenseReport) {
+      exportReportPdf({
+        title: `Expense Report (${expenseGroupBy})`,
+        filename: `expense-report-${expenseGroupBy}.pdf`,
+        from,
+        to,
+        headers: ["Group", "Entries", "Total (INR)"],
+        rows: expenseReport.rows.map((r) => [r.label, r.count, formatInr(r.totalAmount)]),
+        totalsRow: ["Totals", expenseReport.count, formatInr(expenseReport.totalAmount)],
+      });
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3 rounded-panel border border-rule bg-sheet p-4">
@@ -200,6 +295,9 @@ export function AdminReportsClient() {
           </Button>
           <Button type="button" variant="secondary" size="sm" onClick={() => applyPreset("clear")}>
             All time
+          </Button>
+          <Button type="button" size="sm" onClick={handleExportPdf}>
+            Export PDF
           </Button>
         </div>
       </div>

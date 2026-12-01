@@ -398,6 +398,19 @@ export function AdminTripHistoryClient() {
             </Select>
           </Field>
         </div>
+
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => {
+            const qs = searchParams.toString();
+            window.location.href = qs
+              ? `/api/v1/exports/trips.csv?${qs}`
+              : "/api/v1/exports/trips.csv";
+          }}
+        >
+          Export CSV
+        </Button>
       </div>
 
       {error && (
