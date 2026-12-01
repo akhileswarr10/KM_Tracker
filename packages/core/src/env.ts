@@ -43,6 +43,7 @@ export const envSchema = z.object({
   S3_BUCKET: optionalNonEmpty,
   S3_ACCESS_KEY_ID: optionalNonEmpty,
   S3_SECRET_ACCESS_KEY: optionalNonEmpty,
+  ERROR_MONITOR_WEBHOOK_URL: optionalNonEmpty,
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -40,3 +40,36 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
 
 export const logger = createLogger();
 export type { Logger };
+
+/**
+ * Optional error-monitoring hook behind ERROR_MONITOR_WEBHOOK_URL.
+ * Sends a minimal, secret-free payload with requestId for correlation.
+ * Never throws or blocks the caller.
+ */
+export async function reportUnhandledError(
+  err: unknown,
+  context: { requestId: string; path: string; log?: Logger },
+): Promise<void> {
+  const webhookUrl = process.env["ERROR_MONITOR_WEBHOOK_URL"]?.trim();
+  if (!webhookUrl) return;
+
+  const message = err instanceof Error ? err.message : "Unhandled error";
+  const name = err instanceof Error ? err.name : "Error";
+
+  try {
+    await fetch(webhookUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        requestId: context.requestId,
+        path: context.path,
+        name,
+        message,
+        timestamp: new Date().toISOString(),
+      }),
+      signal: AbortSignal.timeout(2_000),
+    });
+  } catch (hookErr) {
+    context.log?.warn({ err: hookErr }, "Error monitoring webhook failed");
+  }
+}

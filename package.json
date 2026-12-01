@@ -17,6 +17,7 @@
     "test:e2e": "playwright test",
     "db:migrate": "pnpm --filter @vkm/db run migrate:dev",
     "db:seed": "pnpm --filter @vkm/db run seed",
+    "db:create-admin": "pnpm --filter @vkm/core run create-admin",
     "db:reset": "pnpm --filter @vkm/db run reset",
     "check": "pnpm lint && pnpm typecheck && pnpm test"
   },

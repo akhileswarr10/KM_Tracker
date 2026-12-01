@@ -5,6 +5,7 @@ import {
   AppError,
   createLogger,
   isAppError,
+  reportUnhandledError,
   requireAuth,
   requireRole,
   resolveSession,
@@ -295,6 +296,11 @@ export function withApi<TSchema extends z.ZodTypeAny | undefined = undefined>(
         return errorResponse(err, requestId);
       }
       logger.error({ err }, "Unhandled error in API route");
+      void reportUnhandledError(err, {
+        requestId,
+        path: request.nextUrl.pathname,
+        log: logger,
+      });
       return errorResponse(new AppError("INTERNAL", "An unexpected error occurred"), requestId);
     }
   };
