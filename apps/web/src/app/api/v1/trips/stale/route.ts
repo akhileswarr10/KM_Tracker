@@ -1,3 +1,8 @@
+import type { NextRequest } from "next/server";
 import { createStaleTripsHandler } from "@/lib/api/trip-handlers";
 
-export const GET = createStaleTripsHandler();
+const getHandler = createStaleTripsHandler();
+
+export function GET(request: NextRequest) {
+  return getHandler(request);
+}

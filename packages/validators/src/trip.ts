@@ -95,16 +95,23 @@ export const bulkConfirmReviewsSchema = z.object({
 
 export type BulkConfirmReviewsRequest = z.input<typeof bulkConfirmReviewsSchema>;
 
+const dateOrDatetimeSchema = z.union([
+  z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD date format"),
+  z.string().datetime(),
+]);
+
 export const listTripsQuerySchema = z.object({
   vehicleId: z.string().uuid().optional(),
   driverId: z.string().uuid().optional(),
-  from: z.string().datetime().optional(),
-  to: z.string().datetime().optional(),
+  from: dateOrDatetimeSchema.optional(),
+  to: dateOrDatetimeSchema.optional(),
   status: tripStatusSchema.optional(),
   reviewStatus: reviewStatusSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  sort: z.enum(["startedAt_desc", "startedAt_asc"]).default("startedAt_desc"),
+  sort: z
+    .enum(["startedAt_desc", "startedAt_asc", "distanceKm_desc", "distanceKm_asc"])
+    .default("startedAt_desc"),
 });
 
 export type ListTripsQuery = z.output<typeof listTripsQuerySchema>;

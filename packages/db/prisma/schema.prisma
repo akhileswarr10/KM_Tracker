@@ -234,6 +234,7 @@ model Trip {
 
   @@index([vehicleId, startedAt])
   @@index([driverId, startedAt])
+  @@index([voidedAt, startedAt])
   @@index([status])
   @@index([reviewStatus])
   @@index([vehicleId])

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { AvailableVehicleDto, TripDto } from "@vkm/validators";
 import { PhotoUploadField } from "@/components/attachments/photo-upload-field";
@@ -71,6 +72,7 @@ export function DriverTripsClient() {
   const router = useRouter();
   const [screen, setScreen] = React.useState<ScreenState>({ kind: "loading" });
   const [vehicles, setVehicles] = React.useState<AvailableVehicleDto[]>([]);
+  const [recentTrips, setRecentTrips] = React.useState<TripDto[]>([]);
   const [driverName, setDriverName] = React.useState<string>("Driver");
   const [error, setError] = React.useState<string | null>(null);
 
@@ -91,10 +93,11 @@ export function DriverTripsClient() {
   const loadState = React.useCallback(async () => {
     setError(null);
     try {
-      const [meRes, activeRes, availRes] = await Promise.all([
+      const [meRes, activeRes, availRes, historyRes] = await Promise.all([
         fetch("/api/v1/me"),
         fetch("/api/v1/trips/active"),
         fetch("/api/v1/vehicles/available"),
+        fetch("/api/v1/trips?pageSize=20&sort=startedAt_desc"),
       ]);
 
       if (meRes.status === 401 || activeRes.status === 401) {
@@ -118,6 +121,11 @@ export function DriverTripsClient() {
       if (availRes.ok) {
         const availJson = (await availRes.json()) as { data: AvailableVehicleDto[] };
         setVehicles(availJson.data);
+      }
+
+      if (historyRes.ok) {
+        const histJson = (await historyRes.json()) as { data: TripDto[] };
+        setRecentTrips(histJson.data);
       }
 
       if (activeRes.ok) {
@@ -702,6 +710,48 @@ export function DriverTripsClient() {
                 </dd>
               </div>
             </dl>
+          </section>
+        )}
+
+        {(screen.kind === "picker" || screen.kind === "active") && recentTrips.length > 0 && (
+          <section className="flex flex-col gap-2 rounded-panel border border-rule bg-sheet p-4">
+            <h2 className="font-condensed text-19 font-semibold text-ink border-b border-rule pb-2">
+              Trip history
+            </h2>
+            <ul className="divide-y divide-rule">
+              {recentTrips.map((item) => (
+                <li key={item.id}>
+                  <Link
+                    href={`/driver/trips/${item.id}`}
+                    className="flex items-center justify-between gap-3 py-3 hover:bg-chalk/60 transition-colors"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-ink">
+                          {item.vehicle?.registrationNo ?? "Vehicle"}
+                        </span>
+                        {item.status === "CLOSED" && !item.isVerified && (
+                          <StatusTag variant="unverified">Unverified</StatusTag>
+                        )}
+                        {item.status === "ACTIVE" && (
+                          <StatusTag variant="pending">Active</StatusTag>
+                        )}
+                      </div>
+                      <p className="text-12 text-slate tabular-nums">
+                        {formatTimeIst(item.startedAt)} · {item.startKm.toLocaleString("en-IN")}{" "}
+                        &rarr;{" "}
+                        {item.endKm !== null ? item.endKm.toLocaleString("en-IN") : "—"} km
+                      </p>
+                    </div>
+                    <span className="font-condensed text-16 font-semibold tabular-nums text-ink whitespace-nowrap">
+                      {item.distanceKm !== null
+                        ? `${item.distanceKm.toLocaleString("en-IN")} km`
+                        : "—"}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
       </div>

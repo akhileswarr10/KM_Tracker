@@ -1,4 +1,13 @@
+import type { NextRequest } from "next/server";
 import { createCreateFuelHandler, createListFuelHandler } from "@/lib/api/fuel-handlers";
 
-export const GET = createListFuelHandler();
-export const POST = createCreateFuelHandler();
+const getHandler = createListFuelHandler();
+const postHandler = createCreateFuelHandler();
+
+export function GET(request: NextRequest) {
+  return getHandler(request);
+}
+
+export function POST(request: NextRequest) {
+  return postHandler(request);
+}

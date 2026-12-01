@@ -9,8 +9,12 @@ import {
   type VehicleStatus,
 } from "./index";
 
-const FICTIONAL_DEV_PASSWORD_HASH =
+const OLD_PLACEHOLDER_HASH =
   "$argon2id$v=19$m=65536,t=3,p=4$c2VlZHNhbHRkZXZvbmx5$fictional-dev-seed-hash-replace-in-1-3";
+const DEV_ADMIN_PASSWORD_HASH =
+  "$argon2id$v=19$m=19456,t=2,p=1$l5112bCET8Mk0Np6EiXKNA$8paiuL7mJXy6hTfPH8yox0A7aLsM54VNeYxXAaGGOmM"; // admin1234
+const DEV_DRIVER_PASSWORD_HASH =
+  "$argon2id$v=19$m=19456,t=2,p=1$HtsVCHFfDx/DpfNe+FP/KQ$w/dGoJ7Z6cemTYChTsYI7wZjBs4Lab+s6vITk8zQMRs"; // driver1234
 
 function resolveDatabaseUrl(): string {
   const envUrl = process.env["DATABASE_URL"];
@@ -217,6 +221,12 @@ export async function seedDatabase(
 
   try {
     for (const user of SEED_USERS) {
+      const devHash =
+        user.role === "ADMIN" ? DEV_ADMIN_PASSWORD_HASH : DEV_DRIVER_PASSWORD_HASH;
+      const existing = await prisma.user.findUnique({
+        where: { loginId: user.loginId },
+        select: { passwordHash: true },
+      });
       await prisma.user.upsert({
         where: { loginId: user.loginId },
         update: {
@@ -224,12 +234,15 @@ export async function seedDatabase(
           role: user.role,
           phone: user.phone,
           isActive: true,
+          ...(existing?.passwordHash === OLD_PLACEHOLDER_HASH
+            ? { passwordHash: devHash }
+            : {}),
         },
         create: {
           loginId: user.loginId,
           name: user.name,
           role: user.role,
-          passwordHash: FICTIONAL_DEV_PASSWORD_HASH,
+          passwordHash: devHash,
           isActive: true,
           mustChangePassword: user.mustChangePassword,
           phone: user.phone,

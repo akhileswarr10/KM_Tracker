@@ -26,6 +26,8 @@ export {
   type TripClockDeps,
   type ListTripsServiceInput,
   type TripWithRelations,
+  type TripAuditEntry,
+  type TripDetailWithAudit,
   type ActiveTripWithStale,
   type AdminHomeCounts,
   type ReviewQueueItem,

@@ -13,6 +13,7 @@ import { linkPendingAttachmentInTx } from "../attachments";
 import { requireAdmin, requireAuth, type ServiceContext } from "../auth";
 import { getConfig } from "../config";
 import { AppError } from "../errors";
+import { parseDateRangeEndUtc, parseDateRangeStartUtc } from "../timezone";
 import {
   applyUpperBoundCL7,
   assertVehicleReadingAllowed,
@@ -107,7 +108,7 @@ export interface ListTripsServiceInput {
   reviewStatus?: "NONE" | "PENDING" | "RESOLVED" | undefined;
   page?: number | undefined;
   pageSize?: number | undefined;
-  sort?: "startedAt_desc" | "startedAt_asc" | undefined;
+  sort?: "startedAt_desc" | "startedAt_asc" | "distanceKm_desc" | "distanceKm_asc" | undefined;
 }
 
 export interface TripWithRelations extends Trip {
@@ -122,6 +123,21 @@ export interface TripWithRelations extends Trip {
     name: string;
     loginId: string;
   };
+  closedBy?: {
+    id: string;
+    name: string;
+    loginId: string;
+  } | null;
+  reviewedBy?: {
+    id: string;
+    name: string;
+    loginId: string;
+  } | null;
+  attachments?: Array<{
+    id: string;
+    kind: string;
+    mime: string;
+  }>;
 }
 
 function mapTripUniqueViolation(err: unknown): never {
@@ -567,6 +583,20 @@ const TRIP_RELATIONS_INCLUDE = {
       mime: true,
     },
   },
+  closedBy: {
+    select: {
+      id: true,
+      name: true,
+      loginId: true,
+    },
+  },
+  reviewedBy: {
+    select: {
+      id: true,
+      name: true,
+      loginId: true,
+    },
+  },
 } as const;
 
 /**
@@ -640,7 +670,21 @@ export async function listTrips(
 
   const page = input.page ?? 1;
   const pageSize = input.pageSize ?? 20;
-  const sortOrder = input.sort === "startedAt_asc" ? "asc" : "desc";
+
+  let orderBy: Prisma.TripOrderByWithRelationInput[];
+  switch (input.sort) {
+    case "startedAt_asc":
+      orderBy = [{ startedAt: "asc" }];
+      break;
+    case "distanceKm_desc":
+      orderBy = [{ distanceKm: "desc" }, { startedAt: "desc" }];
+      break;
+    case "distanceKm_asc":
+      orderBy = [{ distanceKm: "asc" }, { startedAt: "desc" }];
+      break;
+    default:
+      orderBy = [{ startedAt: "desc" }];
+  }
 
   const where: Prisma.TripWhereInput = {
     voidedAt: null,
@@ -663,8 +707,8 @@ export async function listTrips(
   }
   if (input.from !== undefined || input.to !== undefined) {
     where.startedAt = {
-      ...(input.from !== undefined ? { gte: new Date(input.from) } : {}),
-      ...(input.to !== undefined ? { lte: new Date(input.to) } : {}),
+      ...(input.from !== undefined ? { gte: parseDateRangeStartUtc(input.from) } : {}),
+      ...(input.to !== undefined ? { lte: parseDateRangeEndUtc(input.to) } : {}),
     };
   }
 
@@ -673,7 +717,7 @@ export async function listTrips(
     prisma.trip.findMany({
       where,
       include: TRIP_RELATIONS_INCLUDE,
-      orderBy: { startedAt: sortOrder },
+      orderBy,
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
@@ -685,14 +729,31 @@ export async function listTrips(
   };
 }
 
+export interface TripAuditEntry {
+  id: string;
+  action: string;
+  actorId: string | null;
+  actorName: string | null;
+  before: unknown;
+  after: unknown;
+  reason: string | null;
+  requestId: string;
+  createdAt: Date;
+}
+
+export type TripDetailWithAudit = TripWithRelations & {
+  auditTrail: TripAuditEntry[];
+};
+
 /**
- * Get a single trip by ID. Drivers can only view their own trips.
+ * Get a single trip by ID with its closure story and audit trail.
+ * Drivers can only view their own trips.
  */
 export async function getTripById(
   prisma: PrismaClient,
   ctx: ServiceContext,
   tripId: string,
-): Promise<TripWithRelations> {
+): Promise<TripDetailWithAudit> {
   requireAuth(ctx.user);
 
   const trip = await prisma.trip.findUnique({
@@ -708,7 +769,36 @@ export async function getTripById(
     throw new AppError("FORBIDDEN", "You do not have permission to view this trip");
   }
 
-  return trip;
+  const audits = await prisma.auditLog.findMany({
+    where: {
+      entityType: "Trip",
+      entityId: trip.id,
+    },
+    include: {
+      actor: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  return {
+    ...trip,
+    auditTrail: audits.map((a) => ({
+      id: a.id,
+      action: a.action,
+      actorId: a.actorId,
+      actorName: a.actor?.name ?? null,
+      before: a.before,
+      after: a.after,
+      reason: a.reason,
+      requestId: a.requestId,
+      createdAt: a.createdAt,
+    })),
+  };
 }
 
 /**
