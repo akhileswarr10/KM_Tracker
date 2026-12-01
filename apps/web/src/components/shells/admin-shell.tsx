@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { SignOutButton } from "@/components/auth/sign-out-button";
 import { UnreadAlertsPill } from "@/components/notifications/unread-alerts-pill";
 
 export interface AdminShellProps {
@@ -86,9 +87,12 @@ export function AdminShell({
         </div>
 
         {/* User bar */}
-        <div className="border-t border-rule p-3 text-13 text-slate">
-          <div className="font-medium text-ink truncate">{adminName}</div>
-          <div className="text-13 text-slate">Desk console</div>
+        <div className="border-t border-rule p-3 text-13 text-slate space-y-2">
+          <div>
+            <div className="font-medium text-ink truncate">{adminName}</div>
+            <div className="text-13 text-slate">Desk console</div>
+          </div>
+          <SignOutButton />
         </div>
       </aside>
 
