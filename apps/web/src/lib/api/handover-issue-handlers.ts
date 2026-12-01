@@ -57,6 +57,7 @@ export function createCreateHandoverHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: createHandoverSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -110,6 +111,7 @@ export function createReportIssueHandler(prisma?: PrismaClient) {
     {
       auth: "required",
       bodySchema: createIssueSchema,
+      rateLimit: { keyPrefix: "write:issue", maxRequests: 120, windowMs: 60_000 },
       ...(prisma !== undefined ? { prisma } : {}),
     },
     async ({ prisma: db, user, sessionId, requestId, body }) => {
@@ -132,6 +134,7 @@ export function createUpdateIssueStatusHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: updateIssueStatusSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },

@@ -1,5 +1,6 @@
 import {
   AppError,
+  adminCloseTrip,
   bulkConfirmReviews,
   correctTrip,
   endTrip,
@@ -17,6 +18,7 @@ import {
 } from "@vkm/core";
 import type { PrismaClient } from "@vkm/db";
 import {
+  adminCloseTripSchema,
   bulkConfirmReviewsSchema,
   correctTripSchema,
   endTripSchema,
@@ -103,6 +105,7 @@ export function createStartTripHandler(prisma?: PrismaClient) {
       auth: "required",
       idempotent: true,
       bodySchema: startTripSchema,
+      rateLimit: { keyPrefix: "write:trip", maxRequests: 120, windowMs: 60_000 },
       ...(prisma !== undefined ? { prisma } : {}),
     },
     async ({ prisma: db, user, sessionId, requestId, body }) => {
@@ -179,6 +182,7 @@ export function createResolveReviewHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: resolveReviewSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -207,6 +211,7 @@ export function createCorrectTripHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: correctTripSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -235,6 +240,7 @@ export function createVoidTripHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: voidTripSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -287,6 +293,32 @@ export function createStaleTripsHandler(prisma?: PrismaClient) {
           counts,
         },
       };
+    },
+  );
+}
+
+export function createAdminCloseTripHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      requiredRole: "ADMIN",
+      bodySchema: adminCloseTripSchema,
+      idempotent: true,
+      routeKey: "POST /trips/:id/admin-close",
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params, body }) => {
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Trip not found");
+      }
+      const trip = await adminCloseTrip(
+        db,
+        toServiceCtx({ user, sessionId, requestId }),
+        id,
+        body,
+      );
+      return { data: trip };
     },
   );
 }

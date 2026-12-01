@@ -6,6 +6,7 @@ import {
   createLogger,
   isAppError,
   requireAuth,
+  requireRole,
   resolveSession,
   type AuthenticatedUser,
   type Logger,
@@ -41,13 +42,21 @@ export interface ApiHandlerResult<TData = unknown> {
   onResponse?: (response: NextResponse) => void;
 }
 
+export interface WithApiRateLimit {
+  keyPrefix: string;
+  maxRequests: number;
+  windowMs: number;
+}
+
 export interface WithApiOptions<TSchema extends z.ZodTypeAny | undefined = undefined> {
   auth?: AuthMode;
+  requiredRole?: "ADMIN" | "DRIVER";
   allowMustChangePassword?: boolean;
   bodySchema?: TSchema;
   idempotent?: boolean;
   routeKey?: string;
   prisma?: PrismaClient;
+  rateLimit?: WithApiRateLimit;
 }
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -148,6 +157,38 @@ export function withApi<TSchema extends z.ZodTypeAny | undefined = undefined>(
         user = requireAuth(user, {
           allowMustChangePassword: options.allowMustChangePassword ?? false,
         });
+        if (options.requiredRole) {
+          requireRole({ user }, [options.requiredRole]);
+        }
+      }
+
+      if (options.rateLimit) {
+        const subject =
+          user?.id ??
+          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+          "anon";
+        const bucketKey = `${options.rateLimit.keyPrefix}:${subject}`;
+        const now = new Date();
+        const existingBucket = await prisma.rateLimitBucket.findUnique({
+          where: { key: bucketKey },
+        });
+        if (
+          !existingBucket ||
+          now.getTime() - existingBucket.windowStart.getTime() >= options.rateLimit.windowMs
+        ) {
+          await prisma.rateLimitBucket.upsert({
+            where: { key: bucketKey },
+            create: { key: bucketKey, count: 1, windowStart: now, blockedUntil: null },
+            update: { count: 1, windowStart: now, blockedUntil: null },
+          });
+        } else if (existingBucket.count >= options.rateLimit.maxRequests) {
+          throw new AppError("RATE_LIMITED", "Too many requests. Try again shortly.");
+        } else {
+          await prisma.rateLimitBucket.update({
+            where: { key: bucketKey },
+            data: { count: { increment: 1 } },
+          });
+        }
       }
 
       let rawBodyText = "";

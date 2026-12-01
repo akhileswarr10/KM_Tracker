@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { NextConfig } from "next";
+import { buildSecurityHeaders } from "./src/lib/security-headers";
 
 // Load monorepo root .env when running next dev/build from apps/web
 try {
@@ -13,6 +14,14 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@vkm/core", "@vkm/db", "@vkm/validators", "@vkm/tokens"],
   // Keep native binary addons out of Webpack/client bundles
   serverExternalPackages: ["@node-rs/argon2", "@prisma/client"],
+  async headers() {
+    return [
+      {
+        source: "/(.*)",
+        headers: buildSecurityHeaders(process.env.NODE_ENV === "production"),
+      },
+    ];
+  },
   webpack: (config, { isServer }) => {
     if (isServer) {
       if (Array.isArray(config.externals)) {

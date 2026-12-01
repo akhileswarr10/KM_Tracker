@@ -117,6 +117,7 @@ export function createVoidFuelHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: voidFuelSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },

@@ -1,16 +1,20 @@
 import {
   AppError,
+  correctVehicleOdometer,
   createVehicle,
   deactivateVehicle,
   getVehicle,
   getVehicleMileage,
   listAvailableVehicles,
   listVehicles,
+  loadVehicleTimeline,
+  requireAdmin,
   updateVehicle,
   type ServiceContext,
 } from "@vkm/core";
 import type { PrismaClient } from "@vkm/db";
 import {
+  correctVehicleOdometerSchema,
   createVehicleSchema,
   listVehiclesQuerySchema,
   updateVehicleSchema,
@@ -61,6 +65,7 @@ export function createCreateVehicleHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: createVehicleSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -112,6 +117,7 @@ export function createUpdateVehicleHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: updateVehicleSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -169,6 +175,52 @@ export function createVehicleMileageHandler(prisma?: PrismaClient) {
         id,
       );
       return { data: mileage };
+    },
+  );
+}
+
+export function createVehicleOdometerTimelineHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params }) => {
+      requireAdmin(toServiceCtx({ user, sessionId, requestId }));
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Vehicle not found");
+      }
+      const vehicle = await db.vehicle.findUnique({ where: { id }, select: { id: true } });
+      if (!vehicle) {
+        throw new AppError("NOT_FOUND", "Vehicle not found");
+      }
+      const timeline = await loadVehicleTimeline(db, id);
+      return { data: timeline };
+    },
+  );
+}
+
+export function createVehicleOdometerCorrectionHandler(prisma?: PrismaClient) {
+  return withApi(
+    {
+      auth: "required",
+      requiredRole: "ADMIN",
+      bodySchema: correctVehicleOdometerSchema,
+      ...(prisma !== undefined ? { prisma } : {}),
+    },
+    async ({ prisma: db, user, sessionId, requestId, params, body }) => {
+      const id = params["id"];
+      if (!id) {
+        throw new AppError("NOT_FOUND", "Vehicle not found");
+      }
+      const updated = await correctVehicleOdometer(
+        db,
+        toServiceCtx({ user, sessionId, requestId }),
+        id,
+        body,
+      );
+      return { data: updated };
     },
   );
 }

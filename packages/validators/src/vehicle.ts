@@ -90,3 +90,10 @@ export const listVehiclesQuerySchema = z.object({
 });
 
 export type ListVehiclesQuery = z.output<typeof listVehiclesQuerySchema>;
+
+export const correctVehicleOdometerSchema = z.object({
+  odometerKm: z.number().int().min(0),
+  reason: z.string().trim().min(1, "Reason is required").max(500),
+});
+
+export type CorrectVehicleOdometerInput = z.infer<typeof correctVehicleOdometerSchema>;

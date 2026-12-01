@@ -87,6 +87,7 @@ export function createUpdateExpenseHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: updateExpenseSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -111,6 +112,7 @@ export function createVoidExpenseHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: voidExpenseSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },

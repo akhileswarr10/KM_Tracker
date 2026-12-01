@@ -51,6 +51,7 @@ export function createCreateUserHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: createUserSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -72,6 +73,7 @@ export function createUpdateUserHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: updateUserSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },

@@ -58,6 +58,7 @@ export function createCreateMaintenanceHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: createMaintenanceSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },
@@ -91,6 +92,7 @@ export function createUpdateMaintenanceHandler(prisma?: PrismaClient) {
   return withApi(
     {
       auth: "required",
+      requiredRole: "ADMIN",
       bodySchema: updateMaintenanceSchema,
       ...(prisma !== undefined ? { prisma } : {}),
     },

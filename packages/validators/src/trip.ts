@@ -201,3 +201,12 @@ export const availableVehicleDtoSchema = z.object({
 });
 
 export type AvailableVehicleDto = z.infer<typeof availableVehicleDtoSchema>;
+
+export const adminCloseTripSchema = z.object({
+  endKm: z.number().int().min(0),
+  kind: z.enum(["ESTIMATE", "CONFIRMED"]),
+  reason: z.string().trim().min(1, "Reason is required").max(500),
+  overrideBound: z.boolean().optional(),
+});
+
+export type AdminCloseTripSchemaInput = z.infer<typeof adminCloseTripSchema>;
