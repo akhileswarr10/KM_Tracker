@@ -1,6 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import { Barlow, Barlow_Condensed } from "next/font/google";
+import { colors } from "@vkm/tokens";
+import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
 import "./globals.css";
 
 const barlow = Barlow({
@@ -20,6 +22,15 @@ const barlowCondensed = Barlow_Condensed({
 export const metadata: Metadata = {
   title: "Vehicle KM Management",
   description: "Track vehicle usage, trips and mileage",
+  appleWebApp: {
+    capable: true,
+    title: "VKM",
+    statusBarStyle: "default",
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: colors.signboard,
 };
 
 export default async function RootLayout({
@@ -32,6 +43,7 @@ export default async function RootLayout({
   return (
     <html lang="en" className={`${barlow.variable} ${barlowCondensed.variable}`}>
       <body className="min-h-screen bg-chalk text-ink font-sans antialiased tabular-nums">
+        <ServiceWorkerRegister />
         {children}
       </body>
     </html>

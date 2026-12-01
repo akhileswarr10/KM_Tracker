@@ -7,6 +7,7 @@ import type { AvailableVehicleDto, TripDto } from "@vkm/validators";
 import { PhotoUploadField } from "@/components/attachments/photo-upload-field";
 import { DistanceRoll } from "@/components/odometer/distance-roll";
 import { OdometerInput } from "@/components/odometer/odometer-input";
+import { InstallPrompt } from "@/components/pwa/install-prompt";
 import { DriverShell } from "@/components/shells/driver-shell";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -720,6 +721,8 @@ export function DriverTripsClient() {
             </dl>
           </section>
         )}
+
+        {screen.kind === "result" && <InstallPrompt showAfterTrip />}
 
         {(screen.kind === "picker" || screen.kind === "active") && recentTrips.length > 0 && (
           <section className="flex flex-col gap-2 rounded-panel border border-rule bg-sheet p-4">
