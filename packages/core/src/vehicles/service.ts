@@ -325,6 +325,58 @@ export async function deactivateVehicle(
 }
 
 /**
+ * OD-1 / AU-1: Admin-only manual odometer correction on a vehicle with required reason.
+ */
+export async function correctVehicleOdometer(
+  prisma: PrismaClient,
+  ctx: ServiceContext,
+  vehicleId: string,
+  input: { odometerKm: number; reason: string },
+): Promise<Vehicle> {
+  requireAdmin(ctx);
+
+  const reason = input.reason.trim();
+  if (!reason) {
+    throw new AppError("VALIDATION_FAILED", "Reason is required to correct odometer", {
+      field: "reason",
+    });
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.vehicle.findUnique({ where: { id: vehicleId } });
+    if (!existing) {
+      throw new AppError("NOT_FOUND", "Vehicle not found");
+    }
+
+    if (input.odometerKm < existing.initialOdometer) {
+      throw new AppError(
+        "ODOMETER_TOO_LOW",
+        `Reading cannot be lower than initial odometer (${existing.initialOdometer} km)`,
+        { field: "odometerKm", minKm: existing.initialOdometer },
+      );
+    }
+
+    const updated = await tx.vehicle.update({
+      where: { id: vehicleId },
+      data: { currentOdometer: input.odometerKm },
+    });
+
+    await audit.record(tx, {
+      actorId: ctx.user.id,
+      action: "ODOMETER_CORRECTED",
+      entityType: "Vehicle",
+      entityId: updated.id,
+      before: { currentOdometer: existing.currentOdometer },
+      after: { currentOdometer: updated.currentOdometer },
+      reason,
+      requestId: ctx.requestId,
+    });
+
+    return updated;
+  });
+}
+
+/**
  * List vehicles with server-side filters, sorting, and pagination.
  */
 export async function listVehicles(

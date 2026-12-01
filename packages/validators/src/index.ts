@@ -10,3 +10,4 @@ export * from "./maintenance";
 export * from "./handover-issue";
 export * from "./dashboard";
 export * from "./notifications";
+export * from "./audit";

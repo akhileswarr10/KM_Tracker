@@ -2,6 +2,7 @@ export {
   createVehicle,
   updateVehicle,
   deactivateVehicle,
+  correctVehicleOdometer,
   listVehicles,
   getVehicle,
   listAvailableVehicles,
