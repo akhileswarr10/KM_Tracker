@@ -8,3 +8,11 @@ export {
   type AdminDashboardOnRoadItem,
   type DashboardExpenseCategory,
 } from "./admin";
+export {
+  getDriverDashboard,
+  type DriverDashboardActiveTrip,
+  type DriverDashboardDto,
+  type DriverDashboardRecentFuel,
+  type DriverDashboardRecentTrip,
+  type DriverDashboardStalePrompt,
+} from "./driver";

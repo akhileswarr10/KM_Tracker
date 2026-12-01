@@ -16,7 +16,7 @@ export default function HomePage() {
         </p>
         <div className="pt-2 flex flex-col sm:flex-row gap-2 justify-center">
           <Button asChild variant="primary">
-            <Link href="/driver/trips">Driver logbook</Link>
+            <Link href="/driver">Driver logbook</Link>
           </Button>
           <Button asChild variant="secondary">
             <Link href="/admin">Admin ledger</Link>

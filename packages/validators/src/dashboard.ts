@@ -58,3 +58,58 @@ export interface AdminDashboardDto {
   fleetMileageMedianKmPerLitre: number | null;
   monthlyKmSeries: AdminDashboardMonthlyKmRow[];
 }
+
+export interface DriverDashboardActiveTrip {
+  id: string;
+  vehicleId: string;
+  registrationNo: string;
+  vehicleName: string;
+  startKm: number;
+  startedAt: string;
+  destination: string | null;
+  isStale: boolean;
+}
+
+export interface DriverDashboardStalePrompt {
+  tripId: string;
+  registrationNo: string;
+  startedAt: string;
+  hoursOpen: number;
+}
+
+export interface DriverDashboardRecentTrip {
+  id: string;
+  vehicleId: string;
+  registrationNo: string;
+  vehicleName: string;
+  startedAt: string;
+  endedAt: string | null;
+  startKm: number;
+  endKm: number | null;
+  distanceKm: number | null;
+  isVerified: boolean;
+  reviewStatus: string;
+  closureType: string | null;
+}
+
+export interface DriverDashboardRecentFuel {
+  id: string;
+  vehicleId: string;
+  registrationNo: string;
+  filledAt: string;
+  odometerKm: number;
+  litres: string;
+  totalAmount: string;
+}
+
+export interface DriverDashboardDto {
+  asOf: string;
+  timeZone: string;
+  driverName: string;
+  activeTrip: DriverDashboardActiveTrip | null;
+  staleTripPrompt: DriverDashboardStalePrompt | null;
+  kmToday: AdminDashboardDistanceBuckets;
+  kmThisMonth: AdminDashboardDistanceBuckets;
+  recentTrips: DriverDashboardRecentTrip[];
+  recentFuel: DriverDashboardRecentFuel[];
+}
